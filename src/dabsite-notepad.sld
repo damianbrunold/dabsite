@@ -276,36 +276,61 @@
                                                      "/edit"))))
              (cancel-href (cond (new? "/notes")
                                 (else (string-append "/notes/" name))))
-             (page-body `((h1 ,(if new? "New note" "Edit note"))
-                          ,@(if err `((p (@ (class "error")) ,err)) '())
-                          (form (@ (method "post")
+             ;; The editor fills the viewport: a compact toolbar, the
+             ;; textarea taking all remaining space, a one-line status
+             ;; bar. site.js binds the textarea (data-editor) to the
+             ;; keymap chosen in the select, which it un-hides; without
+             ;; JS this is a plain form.
+             (page-body `((form (@ (method "post")
                                    (action ,form-action)
                                    (class "note-edit"))
-                                ,@(if new?
-                                      `((label
-                                         "Name (optional)"
-                                         (input
-                                          (@
-                                           (type "text")
-                                           (name "name")
-                                           (value "")
-                                           (placeholder
-                                            "auto: word-word-word")
-                                           (maxlength "64")))))
-                                      '())
-                                (label "Body"
-                                       (textarea
-                                        (@ (name "body")
-                                           (rows "24")
-                                           (autofocus #t))
-                                        ,body))
-                                (p (@ (class "hint"))
-                                   "Tip: start the first line with "
-                                   (code "!markdown")
-                                   " to render the rest as Markdown.")
-                                (div (@ (class "actions"))
+                                (div (@ (class "editor-bar"))
+                                     (h1 ,(if new? "New note" name))
+                                     ,@(if
+                                        new?
+                                        `((input
+                                           (@
+                                            (type "text")
+                                            (name "name")
+                                            (value "")
+                                            (aria-label "Name (optional)")
+                                            (placeholder
+                                             "name (auto: word-word-word)")
+                                            (maxlength "64"))))
+                                        '())
+                                     ,@(if err
+                                           `((p (@ (class "error")) ,err))
+                                           '())
+                                     (span (@ (class "spacer")))
+                                     (label
+                                      (@ (class "keymap") (hidden #t))
+                                      (span (@ (class "keymap-label")) "Keys")
+                                      (select
+                                       (@ (data-keymap-select #t))
+                                       (option (@ (value "standard"))
+                                               "Standard")
+                                       (option (@ (value "emacs")) "Emacs")
+                                       (option (@ (value "vim")) "Vim")))
                                      (button (@ (type "submit")) "Save")
-                                     (a (@ (href ,cancel-href)) "Cancel"))))))
+                                     (a
+                                      (@ (href ,cancel-href)
+                                         (data-editor-cancel #t))
+                                      "Cancel"))
+                                (textarea
+                                 (@ (name "body")
+                                    (aria-label "Body")
+                                    (spellcheck "false")
+                                    (data-editor #t)
+                                    (autofocus #t))
+                                 ,body)
+                                (div (@ (class "editor-status"))
+                                     (span
+                                      (@ (class "mode")
+                                         (data-editor-mode #t)))
+                                     (span (@ (class "hint"))
+                                           "Start the first line with "
+                                           (code "!markdown")
+                                           " to render as Markdown."))))))
         (html-response (render-page req auth
                                     (list
                                      (cons
@@ -314,7 +339,7 @@
                                           "New note"
                                           (string-append "Edit " name)))
                                      (cons 'active 'notes)
-                                     (cons 'body-class "editor"))
+                                     (cons 'body-class "editor note-editor"))
                                     (html->string page-body)))))
 
     (define (handle-create req params cfg auth)

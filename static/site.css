@@ -239,6 +239,145 @@ form.note-edit textarea {
     min-height: 24rem;
 }
 
+/* Note editor: the page is a column exactly as tall as the viewport
+ * (nav, toolbar, textarea, status line) and the textarea takes all
+ * the space left over, at full width. On very short screens the
+ * textarea keeps a minimum height and the page scrolls instead. */
+body.note-editor {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    min-height: 100dvh;
+}
+
+body.note-editor main {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: none;
+    padding: 0.5rem 1rem 0.5rem;
+}
+
+body.note-editor form.note-edit {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+}
+
+form.note-edit .editor-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem 0.75rem;
+}
+
+form.note-edit .editor-bar h1 {
+    margin: 0;
+    font-size: 1.15rem;
+    color: var(--accent);
+    overflow-wrap: anywhere;
+}
+
+form.note-edit .editor-bar input[name="name"] {
+    width: auto;
+    flex: 0 1 18rem;
+    min-width: 10rem;
+    padding: 0.3rem 0.5rem;
+}
+
+form.note-edit .editor-bar .spacer { flex: 1 1 0; }
+
+form.note-edit .editor-bar .keymap {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+form.note-edit .editor-bar .keymap[hidden] { display: none; }
+
+form.note-edit .editor-bar select {
+    font: inherit;
+    font-size: 0.9rem;
+    padding: 0.25rem 0.4rem;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--bg-card);
+    color: var(--fg);
+}
+
+form.note-edit .editor-bar a { color: var(--fg-muted); }
+form.note-edit .editor-bar button { padding: 0.35rem 0.9rem; }
+
+body.note-editor form.note-edit textarea {
+    flex: 1 1 0;
+    min-height: 12rem;
+    resize: none;
+    padding: 0.6rem 0.75rem;
+    tab-size: 4;
+}
+
+form.note-edit textarea.vim-normal {
+    caret-color: var(--accent);
+    caret-shape: block;
+}
+
+form.note-edit .editor-status {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+    align-items: center;
+    min-height: 1.4rem;
+    font-size: 0.8rem;
+    color: var(--fg-muted);
+}
+
+form.note-edit .editor-status .mode {
+    font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+    color: var(--fg);
+    white-space: pre;
+}
+
+form.note-edit .editor-status .mode:empty { display: none; }
+
+form.note-edit .editor-status .hint { margin-left: auto; }
+
+form.note-edit .editor-status input.cmdline {
+    font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+    font-size: 0.85rem;
+    width: 24rem;
+    max-width: 70vw;
+    padding: 0.1rem 0.3rem;
+}
+
+/* Tablets and phones: tighter gutters, larger text in the textarea so
+ * iOS does not zoom on focus (it does below 16px). */
+@media (max-width: 50rem) {
+    body.note-editor main { padding: 0.4rem 0.5rem 0.4rem; }
+    body.note-editor form.note-edit textarea {
+        font-size: 1rem;
+        padding: 0.5rem;
+    }
+}
+
+@media (max-width: 32rem) {
+    form.note-edit .editor-bar .spacer { display: none; }
+    form.note-edit .editor-bar input[name="name"] { flex: 1 1 100%; }
+    form.note-edit .editor-status .hint { display: none; }
+    form.note-edit .editor-bar .keymap-label { display: none; }
+    form.note-edit .editor-bar { flex-wrap: nowrap; gap: 0.5rem; }
+    form.note-edit .editor-bar h1 {
+        flex: 1 1 0;
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    /* the new-note form keeps its name field on a row of its own */
+    form.note-edit .editor-bar:has(input[name="name"]) { flex-wrap: wrap; }
+}
+
 form .actions {
     display: flex;
     gap: 0.75rem;

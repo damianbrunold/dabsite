@@ -842,3 +842,1009 @@
         el.style.borderLeftColor = el.getAttribute('data-border-left');
     });
 })();
+
+// Note editor: key bindings for the note textarea (textarea[data-editor]).
+// Three keymaps, chosen in the toolbar and remembered per browser:
+//   standard  the browser's own bindings, plus Ctrl/Cmd+S to save
+//   emacs     C-f/b/n/p/a/e, M-f/b, M-< M->, C-v M-v C-l, C-d M-d M-DEL,
+//             C-k C-w M-w C-y (kill ring; C-k kills the region while the
+//             mark is set, since browsers keep Ctrl+W for closing tabs), C-SPC C-g (mark), C-s/C-r
+//             (incremental search), C-t C-o, M-u/l/c, C-/ (undo),
+//             C-x C-s (save), C-x u, C-x h, C-x C-x, C-x C-c (leave)
+//   vim       normal / insert / visual / visual-line modes, counts,
+//             motions (h j k l w b e W B E 0 ^ $ gg G { } f t F T ; ,
+//             n N), operators d c y with motions and text objects
+//             (iw aw i" a" i( a( ...), x X D C s S Y p P J r ~ u C-r,
+//             o O i a I A, / ? search, :w :wq :x :q :q! :<line>, ZZ ZQ
+// All edits go through execCommand('insertText') so the browser's own
+// undo history keeps working. "Save" shortcuts (C-x C-s, :w, Ctrl+S)
+// post the form in the background and stay in the editor; the Save
+// button, :wq and ZZ submit normally. Without JS the textarea is plain.
+(function () {
+    var ta = document.querySelector('textarea[data-editor]');
+    if (!ta || !ta.form) return;
+    var form = ta.form;
+    var select = form.querySelector('select[data-keymap-select]');
+    var modeEl = form.querySelector('[data-editor-mode]') ||
+        document.createElement('span');
+    var cancelLink = form.querySelector('[data-editor-cancel]');
+    var STORE = 'editor-keymap';
+    var keymap = 'standard';
+
+    // ---- saving, leaving, unsaved-changes guard ---------------------
+    var initial = ta.value, submitting = false, discard = false;
+    form.addEventListener('submit', function () { submitting = true; });
+    window.addEventListener('beforeunload', function (ev) {
+        if (submitting || discard || ta.value === initial) return;
+        ev.preventDefault();
+        ev.returnValue = '';
+    });
+    function dirty() { return ta.value !== initial; }
+    function save() {
+        if (form.requestSubmit) form.requestSubmit();
+        else { submitting = true; form.submit(); }
+    }
+    function quit(force) {
+        if (force) discard = true;
+        window.location.href = cancelLink ? cancelLink.href : '/notes';
+    }
+    function saveInPlace() {
+        var action = form.getAttribute('action') || '';
+        // A new note has no name yet: only the normal submit learns it.
+        if (!/\/edit$/.test(action)) { save(); return; }
+        var text = ta.value, view = action.replace(/\/edit$/, '');
+        message('Saving…');
+        fetch(action, {
+            method: 'POST',
+            credentials: 'same-origin',
+            body: new URLSearchParams(new FormData(form))
+        }).then(function (r) {
+            // Success redirects to the note; an expired login lands on
+            // /login instead, which must not count as saved.
+            if (r.ok && new URL(r.url, location.href).pathname === view) {
+                initial = text;
+                message('Saved ' + new Date().toLocaleTimeString());
+            } else {
+                message('Save failed (HTTP ' + r.status + '), use the Save button');
+            }
+        }).catch(function () {
+            message('Save failed, use the Save button');
+        });
+    }
+
+    // ---- status line: mode, transient messages, minibuffer ----------
+    var modeText = '', msgText = '', msgTimer = null, mb = null;
+    function paint() {
+        modeEl.textContent = mb ? mb.prompt + mb.text + '▏'
+            : msgTimer ? msgText : modeText;
+    }
+    function setMode(t) {
+        // A changed mode replaces a transient message ("-- INSERT --" must
+        // not hide behind "Quit"); an unchanged one leaves it showing.
+        if (t !== modeText) { clearTimeout(msgTimer); msgTimer = null; }
+        modeText = t;
+        paint();
+    }
+    function message(t) {
+        msgText = t;
+        clearTimeout(msgTimer);
+        msgTimer = setTimeout(function () { msgTimer = null; paint(); }, 3000);
+        paint();
+    }
+    // The minibuffer reads a line (vim : / ?, emacs isearch) in the
+    // status line while keys keep arriving at the textarea, so the
+    // textarea keeps focus and its selection (the match) stays visible.
+    function mbOpen(o) { o.text = ''; mb = o; clearTimeout(msgTimer); msgTimer = null; paint(); }
+    function mbClose() { mb = null; refreshMode(); }
+    // Returns false when the key ended the minibuffer and should still
+    // run as a command (emacs: any other command key ends isearch).
+    function mbKey(ev, name) {
+        var m = mb;
+        if (name === 'Enter') { mbClose(); m.enter(m.text); return true; }
+        if (name === 'Escape' || name === 'C-g' || name === 'C-[') {
+            mbClose(); m.cancel(); return true;
+        }
+        if (name === 'Backspace') {
+            if (m.text === '' && m.emptyCancel) { mbClose(); m.cancel(); return true; }
+            m.text = m.text.slice(0, -1);
+            if (m.change) m.change(m.text);
+        } else if (m.key && m.key(name)) {
+            // handled
+        } else if (ev.key.length === 1 && !/^(C-|M-|s-)/.test(name)) {
+            m.text += ev.key;
+            if (m.change) m.change(m.text);
+        } else if (m.passThrough) {
+            mbClose(); m.enter(m.text); return false;
+        }
+        if (mb === m) paint();
+        return true;
+    }
+
+    // ---- text helpers -----------------------------------------------
+    var WORD_RE = /[\p{L}\p{N}_]/u;
+    function isWord(c) { return c !== undefined && WORD_RE.test(c); }
+    function isSpace(c) { return c === ' ' || c === '\t' || c === '\n' || c === '\r'; }
+    function lineStart(s, p) { return p <= 0 ? 0 : s.lastIndexOf('\n', p - 1) + 1; }
+    function lineEnd(s, p) { var i = s.indexOf('\n', p); return i < 0 ? s.length : i; }
+    function firstNonBlank(s, p) {
+        var i = lineStart(s, p), e = lineEnd(s, p);
+        while (i < e && (s[i] === ' ' || s[i] === '\t')) i++;
+        return i;
+    }
+    function indentOf(s, p) { return s.slice(lineStart(s, p), firstNonBlank(s, p)); }
+    function lineAt(s, n) {             // start of 1-based line n (clamped)
+        var p = 0;
+        for (var i = 1; i < n; i++) {
+            var e = s.indexOf('\n', p);
+            if (e < 0) break;
+            p = e + 1;
+        }
+        return p;
+    }
+    function linesDown(s, p, k) {
+        for (var i = 0; i < k; i++) {
+            var e = lineEnd(s, p);
+            if (e >= s.length) break;
+            p = e + 1;
+        }
+        return p;
+    }
+    // Vertical move by n logical lines, keeping a goal column in st.goal.
+    function vmove(s, p, n, st) {
+        var cur = lineStart(s, p);
+        if (st.goal === null) st.goal = p - cur;
+        for (var i = 0; i < Math.abs(n); i++) {
+            if (n > 0) {
+                var le = lineEnd(s, cur);
+                if (le >= s.length) break;
+                cur = le + 1;
+            } else {
+                if (cur === 0) break;
+                cur = lineStart(s, cur - 1);
+            }
+        }
+        return Math.min(cur + st.goal, lineEnd(s, cur));
+    }
+    function fwdWord(s, p) {
+        while (p < s.length && !isWord(s[p])) p++;
+        while (p < s.length && isWord(s[p])) p++;
+        return p;
+    }
+    function backWord(s, p) {
+        while (p > 0 && !isWord(s[p - 1])) p--;
+        while (p > 0 && isWord(s[p - 1])) p--;
+        return p;
+    }
+    function swapCase(t) {
+        return Array.from(t).map(function (c) {
+            var u = c.toUpperCase();
+            return c === u ? c.toLowerCase() : u;
+        }).join('');
+    }
+    // Literal search with smartcase and wrap-around; -1 when absent.
+    function findText(s, t, from, dir) {
+        if (!t) return -1;
+        var cs = t !== t.toLowerCase();
+        var hay = cs ? s : s.toLowerCase(), needle = cs ? t : t.toLowerCase();
+        var i = dir > 0 ? hay.indexOf(needle, Math.max(0, from))
+            : (from < 0 ? -1 : hay.lastIndexOf(needle, from));
+        if (i < 0) i = dir > 0 ? hay.indexOf(needle) : hay.lastIndexOf(needle);
+        return i;
+    }
+
+    // ---- textarea plumbing --------------------------------------------
+    var internal = false;
+    function point() {
+        return ta.selectionDirection === 'backward' ? ta.selectionStart : ta.selectionEnd;
+    }
+    function setCaret(p) { ta.setSelectionRange(p, p); }
+    function edit(from, to, text) {
+        if (from === to && text === '') return;
+        ta.focus();
+        ta.setSelectionRange(from, to);
+        internal = true;
+        var ok = false;
+        try {
+            ok = document.execCommand(text === '' ? 'delete' : 'insertText', false, text);
+        } catch (e) { ok = false; }
+        internal = false;
+        if (!ok) {
+            ta.setRangeText(text, from, to, 'end');
+            ta.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+    }
+    function hist(cmd) {
+        ta.focus();
+        internal = true;
+        try { document.execCommand(cmd); } catch (e) { /* ignore */ }
+        internal = false;
+    }
+    function clip(t) {
+        try {
+            if (navigator.clipboard) navigator.clipboard.writeText(t).catch(function () {});
+        } catch (e) { /* ignore */ }
+    }
+    // Scrolling: browsers do not reliably scroll a textarea to a caret set
+    // from script, so measure the caret with an off-screen mirror.
+    var mirror = null;
+    var MIRROR_PROPS = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle',
+        'lineHeight', 'letterSpacing', 'wordSpacing', 'tabSize', 'textTransform',
+        'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
+        'whiteSpace', 'overflowWrap', 'wordBreak'];
+    function caretBox(p) {
+        if (!mirror) {
+            mirror = document.createElement('div');
+            mirror.setAttribute('aria-hidden', 'true');
+            document.body.appendChild(mirror);
+        }
+        var cs = getComputedStyle(ta), st = mirror.style;
+        MIRROR_PROPS.forEach(function (k) { st[k] = cs[k]; });
+        st.position = 'absolute'; st.visibility = 'hidden';
+        st.top = '0'; st.left = '-10000px'; st.border = '0';
+        st.boxSizing = 'border-box'; st.width = ta.clientWidth + 'px';
+        mirror.textContent = ta.value.slice(0, p);
+        var span = document.createElement('span');
+        span.textContent = '​';
+        mirror.appendChild(span);
+        return { top: span.offsetTop, height: span.offsetHeight || 16 };
+    }
+    function reveal(p) {
+        var r = caretBox(p);
+        if (r.top - r.height < ta.scrollTop) ta.scrollTop = Math.max(0, r.top - r.height);
+        else if (r.top + 2 * r.height > ta.scrollTop + ta.clientHeight)
+            ta.scrollTop = r.top + 2 * r.height - ta.clientHeight;
+    }
+    function scrollTo(p, where) {
+        var r = caretBox(p);
+        ta.scrollTop = where === 'top' ? r.top - r.height
+            : where === 'bottom' ? r.top + 2 * r.height - ta.clientHeight
+            : r.top - (ta.clientHeight - r.height) / 2;
+    }
+    function pageLines() {
+        var r = caretBox(0);
+        return Math.max(1, Math.floor(ta.clientHeight / r.height) - 2);
+    }
+
+    // Key names: "a", "A", "$", "Enter", "C-a", "M-f", "C-/", "M-<", "C-SPC",
+    // "M-DEL". AltGr (Ctrl+Alt on Windows) counts as no modifier, so
+    // layouts that need it for { [ @ \ still type. Cmd gives "s-...",
+    // which no keymap binds (browser shortcuts keep working on macOS).
+    function keyName(ev) {
+        var k = ev.key;
+        var altGr = ev.getModifierState && ev.getModifierState('AltGraph');
+        var ctrl = ev.ctrlKey && !altGr, alt = ev.altKey && !altGr;
+        // macOS Option+letter yields a symbol or dead key: use the key cap.
+        if (alt && /^Key[A-Z]$/.test(ev.code) && !/^[a-zA-Z]$/.test(k)) k = ev.code.charAt(3);
+        if (!k || k === 'Dead' || k === 'Unidentified' || k === 'Process' ||
+            /^(Control|Shift|Alt|AltGraph|Meta|OS|CapsLock|Fn)$/.test(k)) return null;
+        if (ev.metaKey) return 's-' + k;
+        if (ctrl || alt) {
+            if (/^[a-zA-Z]$/.test(k)) k = k.toLowerCase();
+            else if (k === ' ') k = 'SPC';
+            else if (k === 'Backspace') k = 'DEL';
+        }
+        return (ctrl ? 'C-' : '') + (alt ? 'M-' : '') + k;
+    }
+
+    // ---- emacs --------------------------------------------------------
+    var E = { mark: null, prefix: null, lastKill: false, kill: '', goal: null, lastSearch: '' };
+    function moveTo(p) {
+        if (E.mark !== null && E.mark !== p)
+            ta.setSelectionRange(Math.min(p, E.mark), Math.max(p, E.mark),
+                                 p < E.mark ? 'backward' : 'forward');
+        else setCaret(p);
+    }
+    function eMove(f) { return function (s, p) { moveTo(f(s, p)); }; }
+    function killRange(from, to, prepend) {
+        if (from < to) {
+            var t = ta.value.slice(from, to);
+            E.kill = E.lastKill ? (prepend ? t + E.kill : E.kill + t) : t;
+            clip(E.kill);
+            E.mark = null;
+            edit(from, to, '');
+        }
+        return 'kill';
+    }
+    function caseWord(f) {
+        return function (s, p) {
+            E.mark = null;
+            var q = fwdWord(s, p);
+            if (q > p) { edit(p, q, f(s.slice(p, q))); setCaret(q); }
+        };
+    }
+    function setMark(s, p) { E.mark = p; setCaret(p); message('Mark set'); }
+    function undo() { E.mark = null; hist('undo'); }
+    function isearch(dir) {
+        var origin = point(), m = -1, failing = false;
+        E.mark = null;
+        setCaret(origin);
+        function show() {
+            if (m >= 0 && o.text) { ta.setSelectionRange(m, m + o.text.length); reveal(m); }
+            o.prompt = (failing ? 'Failing ' : '') +
+                (dir < 0 ? 'I-search backward: ' : 'I-search: ');
+        }
+        function look(from) {
+            var i = findText(ta.value, o.text, from, dir);
+            if (i >= 0) { m = i; failing = false; } else failing = true;
+        }
+        var o = {
+            prompt: '', passThrough: true,
+            change: function (t) {
+                if (!t) { m = -1; failing = false; setCaret(origin); }
+                else look(dir > 0 ? origin : origin - 1);
+                show();
+            },
+            key: function (name) {
+                if (name !== 'C-s' && name !== 'C-r') return false;
+                dir = name === 'C-s' ? 1 : -1;
+                if (!o.text) {
+                    o.text = E.lastSearch;
+                    if (o.text) look(dir > 0 ? origin : origin - 1);
+                } else {
+                    look(m < 0 ? origin : (dir > 0 ? m + 1 : m - 1));
+                }
+                show();
+                return true;
+            },
+            enter: function (t) {
+                if (m >= 0 && t) {
+                    E.lastSearch = t;
+                    setCaret(dir > 0 ? m + t.length : m);
+                } else setCaret(origin);
+            },
+            cancel: function () { setCaret(origin); }
+        };
+        mbOpen(o);
+        show();
+        paint();
+    }
+    var emacsCmds = {
+        'C-f': eMove(function (s, p) { return Math.min(s.length, p + 1); }),
+        'C-b': eMove(function (s, p) { return Math.max(0, p - 1); }),
+        'C-a': eMove(lineStart),
+        'C-e': eMove(lineEnd),
+        'M-f': eMove(fwdWord),
+        'M-b': eMove(backWord),
+        'M-<': eMove(function () { return 0; }),
+        'M->': eMove(function (s) { return s.length; }),
+        'C-n': function (s, p) { moveTo(vmove(s, p, 1, E)); return 'vertical'; },
+        'C-p': function (s, p) { moveTo(vmove(s, p, -1, E)); return 'vertical'; },
+        'C-v': function (s, p) {
+            var q = vmove(s, p, pageLines(), E); moveTo(q); scrollTo(q, 'top'); return 'vertical';
+        },
+        'M-v': function (s, p) {
+            var q = vmove(s, p, -pageLines(), E); moveTo(q); scrollTo(q, 'bottom'); return 'vertical';
+        },
+        'C-l': function (s, p) { scrollTo(p, 'center'); },
+        'C-d': function (s, p) { E.mark = null; if (p < s.length) edit(p, p + 1, ''); },
+        'M-d': function (s, p) { return killRange(p, fwdWord(s, p), false); },
+        'M-DEL': function (s, p) { return killRange(backWord(s, p), p, true); },
+        'C-k': function (s, p) {
+            // With the mark set, C-k kills the region: browsers never pass
+            // Ctrl+W to a page (it closes the tab), so C-w is unusable.
+            if (E.mark !== null)
+                return killRange(Math.min(p, E.mark), Math.max(p, E.mark), false);
+            var le = lineEnd(s, p);
+            return killRange(p, le === p ? Math.min(s.length, p + 1) : le, false);
+        },
+        'C-w': function (s, p) {
+            if (E.mark === null) { message('The mark is not set now, so there is no region'); return; }
+            return killRange(Math.min(p, E.mark), Math.max(p, E.mark), false);
+        },
+        'M-w': function (s, p) {
+            if (E.mark === null) { message('The mark is not set now, so there is no region'); return; }
+            E.kill = s.slice(Math.min(p, E.mark), Math.max(p, E.mark));
+            clip(E.kill);
+            E.mark = null;
+            setCaret(p);
+            message('Copied');
+        },
+        'C-y': function (s, p) { E.mark = null; if (E.kill) edit(p, p, E.kill); },
+        'C-SPC': setMark,
+        'C-@': setMark,
+        'C-g': function (s, p) { E.mark = null; setCaret(p); message('Quit'); },
+        'C-/': undo,
+        'C-_': undo,
+        'C-o': function (s, p) { E.mark = null; edit(p, p, '\n'); setCaret(p); },
+        'C-t': function (s, p) {
+            E.mark = null;
+            var a = p === lineEnd(s, p) ? p - 1 : p;
+            if (a < 1 || a >= s.length) return;
+            edit(a - 1, a + 1, s[a] + s[a - 1]);
+            setCaret(a + 1);
+        },
+        'M-u': caseWord(function (t) { return t.toUpperCase(); }),
+        'M-l': caseWord(function (t) { return t.toLowerCase(); }),
+        'M-c': caseWord(function (t) {
+            var i = t.search(WORD_RE);
+            return i < 0 ? t : t.slice(0, i) + t.charAt(i).toUpperCase() + t.slice(i + 1).toLowerCase();
+        }),
+        'C-s': function () { isearch(1); return 'search'; },
+        'C-r': function () { isearch(-1); return 'search'; },
+        'C-x': function () { E.prefix = 'C-x'; refreshMode(); return 'prefix'; }
+    };
+    var emacsCx = {
+        'C-s': function () { saveInPlace(); },
+        'u': undo,
+        'C-c': function () { quit(false); },
+        'h': function (s) { E.mark = s.length; moveTo(0); },
+        'C-x': function (s, p) {
+            if (E.mark === null) { message('No mark set in this buffer'); return; }
+            var m = E.mark; E.mark = p; moveTo(m);
+        }
+    };
+    function emacsKey(ev, name) {
+        var s = ta.value, p = point(), f, r;
+        if (E.prefix) {
+            E.prefix = null;
+            refreshMode();
+            ev.preventDefault();
+            f = emacsCx[name];
+            if (f) f(s, p); else message('C-x ' + name + ' is undefined');
+            E.goal = null;
+            E.lastKill = false;
+            return;
+        }
+        f = emacsCmds[name];
+        if (!f) { E.goal = null; E.lastKill = false; return; }
+        ev.preventDefault();
+        r = f(s, p);
+        if (r !== 'vertical') E.goal = null;
+        if (r !== 'prefix') E.lastKill = r === 'kill';
+        if (!mb) reveal(point());
+    }
+
+    // ---- vim ----------------------------------------------------------
+    var V = { mode: 'normal', count: '', op: null, opCount: '', pending: null,
+              reg: { text: '', lw: false }, anchor: 0, cur: 0, goal: null,
+              keepGoal: false, lastFind: null, lastSearch: null };
+    var VCTRL = { 'C-r': 1, 'C-d': 1, 'C-u': 1, 'C-f': 1, 'C-b': 1, 'C-[': 1 };
+    var PAIRS = { '(': '()', ')': '()', b: '()', '{': '{}', '}': '{}', B: '{}',
+                  '[': '[]', ']': '[]', '<': '<>', '>': '<>' };
+
+    function vimReset() { V.count = ''; V.opCount = ''; V.op = null; V.pending = null; }
+    function vimCount() { return (parseInt(V.opCount, 10) || 1) * (parseInt(V.count, 10) || 1); }
+    function vimHasCount() { return !!(V.count || V.opCount); }
+    function clampN(s, p) {             // normal mode: caret sits on a char
+        var ls = lineStart(s, p), le = lineEnd(s, p);
+        return p >= le && le > ls ? le - 1 : p;
+    }
+    function vimRefresh() {
+        ta.classList.toggle('vim-normal', keymap === 'vim' && V.mode !== 'insert');
+        var label = { normal: '-- NORMAL --', insert: '-- INSERT --',
+                      visual: '-- VISUAL --', vline: '-- VISUAL LINE --' }[V.mode];
+        var pend = V.opCount + (V.op || '') + V.count + (V.pending || '');
+        setMode(label + (pend ? '   ' + pend : ''));
+    }
+    function showVisual() {
+        var s = ta.value, a = Math.min(V.anchor, V.cur), b = Math.max(V.anchor, V.cur), st, en;
+        if (V.mode === 'vline') { st = lineStart(s, a); en = Math.min(s.length, lineEnd(s, b) + 1); }
+        else { st = a; en = Math.min(s.length, b + 1); }
+        ta.setSelectionRange(st, en, V.cur < V.anchor ? 'backward' : 'forward');
+    }
+    function vimInsert(p) { V.mode = 'insert'; vimReset(); setCaret(p); }
+    function vimToNormal() {
+        var s = ta.value, p = ta.selectionStart;
+        if (V.mode === 'insert' && p > lineStart(s, p)) p--;
+        V.mode = 'normal';
+        vimReset();
+        setCaret(p);
+    }
+    function cls(c, big) {
+        if (c === undefined || isSpace(c)) return 0;
+        return big ? 1 : (isWord(c) ? 1 : 2);
+    }
+    function wordFwd(s, p, big) {
+        var n = s.length, c = cls(s[p], big);
+        if (c) while (p < n && cls(s[p], big) === c) p++;
+        while (p < n && cls(s[p], big) === 0) {
+            if (s[p] === '\n' && s[p + 1] === '\n') return p + 1;   // empty line
+            p++;
+        }
+        return p;
+    }
+    function wordEnd(s, p, big) {
+        var n = s.length;
+        p++;
+        while (p < n && cls(s[p], big) === 0) p++;
+        var c = cls(s[p], big);
+        while (p + 1 < n && cls(s[p + 1], big) === c) p++;
+        return Math.min(p, Math.max(0, n - 1));
+    }
+    function wordBack(s, p, big) {
+        if (p > 0) p--;
+        while (p > 0 && cls(s[p], big) === 0) p--;
+        var c = cls(s[p], big);
+        while (p > 0 && cls(s[p - 1], big) === c) p--;
+        return p;
+    }
+    function paraFwd(s, p) {
+        var ls = lineStart(s, p);
+        while (ls < s.length && lineEnd(s, ls) === ls) ls++;
+        while (ls < s.length) {
+            var le = lineEnd(s, ls);
+            if (le === ls) return ls;
+            ls = le + 1;
+        }
+        return s.length;
+    }
+    function paraBack(s, p) {
+        var ls = lineStart(s, p);
+        if (ls === 0) return 0;
+        ls = lineStart(s, ls - 1);
+        while (ls > 0 && lineEnd(s, ls) === ls) ls = lineStart(s, ls - 1);
+        while (ls > 0) {
+            if (lineEnd(s, ls) === ls) return ls;
+            ls = lineStart(s, ls - 1);
+        }
+        return 0;
+    }
+    function findMotion(kind, ch, s, p, n, repeat) {
+        var ls = lineStart(s, p), le = lineEnd(s, p), fwd = kind === 'f' || kind === 't', q = p, j;
+        if (repeat && kind === 't') q = p + 1;
+        if (repeat && kind === 'T') q = p - 1;
+        for (var i = 0; i < n; i++) {
+            if (fwd) { j = s.indexOf(ch, q + 1); if (j < 0 || j >= le) return null; }
+            else { if (q <= ls) return null; j = s.lastIndexOf(ch, q - 1); if (j < ls) return null; }
+            q = j;
+        }
+        if (kind === 't') q--;
+        if (kind === 'T') q++;
+        return { pos: q, inc: fwd };
+    }
+    function objWord(s, p, big, around) {
+        var ls = lineStart(s, p), le = lineEnd(s, p);
+        if (p >= le) return null;
+        var c = cls(s[p], big), a = p, b = p + 1;
+        while (a > ls && cls(s[a - 1], big) === c) a--;
+        while (b < le && cls(s[b], big) === c) b++;
+        if (around && c !== 0) {
+            var b2 = b;
+            while (b2 < le && cls(s[b2], big) === 0) b2++;
+            if (b2 > b) b = b2;
+            else while (a > ls && cls(s[a - 1], big) === 0) a--;
+        }
+        return { from: a, to: b };
+    }
+    function objQuote(s, p, q, around) {
+        var ls = lineStart(s, p), le = lineEnd(s, p), idx = [], i;
+        for (i = ls; i < le; i++) if (s[i] === q && s[i - 1] !== '\\') idx.push(i);
+        for (i = 0; i + 1 < idx.length; i += 2)
+            if (p <= idx[i + 1])
+                return around ? { from: idx[i], to: idx[i + 1] + 1 }
+                              : { from: idx[i] + 1, to: idx[i + 1] };
+        return null;
+    }
+    function objBracket(s, p, open, close, around) {
+        var d = 0, a = -1, i;
+        for (i = Math.min(p, s.length - 1); i >= 0; i--) {
+            if (s[i] === close && i !== p) d++;
+            else if (s[i] === open) { if (d === 0) { a = i; break; } d--; }
+        }
+        if (a < 0) return null;
+        for (d = 0, i = a + 1; i < s.length; i++) {
+            if (s[i] === open) d++;
+            else if (s[i] === close) { if (d === 0) break; d--; }
+        }
+        if (i >= s.length) return null;
+        return around ? { from: a, to: i + 1 } : { from: a + 1, to: i };
+    }
+    function textObject(k, s, p, around) {
+        if (k === 'w' || k === 'W') return objWord(s, p, k === 'W', around);
+        if (k === '"' || k === "'" || k === '`') return objQuote(s, p, k, around);
+        if (PAIRS[k]) return objBracket(s, p, PAIRS[k][0], PAIRS[k][1], around);
+        return null;
+    }
+    // A motion: { pos, lw (linewise), inc (inclusive), vert (keeps goal) }.
+    function motion(k, s, p, n, hasCount, op) {
+        var ls = lineStart(s, p), le = lineEnd(s, p), q = p, i, d;
+        switch (k) {
+        case 'h': case 'ArrowLeft': case 'Backspace':
+            return { pos: Math.max(ls, p - n) };
+        case 'l': case 'ArrowRight': case ' ':
+            return { pos: Math.min(op ? le : Math.max(ls, le - 1), p + n) };
+        case 'j': case 'ArrowDown':
+            return { pos: vmove(s, p, n, V), lw: true, vert: true };
+        case 'k': case 'ArrowUp':
+            return { pos: vmove(s, p, -n, V), lw: true, vert: true };
+        case '+': case 'Enter':
+            return { pos: firstNonBlank(s, linesDown(s, p, n)), lw: true };
+        case '-':
+            for (i = 0; i < n && q > 0; i++) q = lineStart(s, lineStart(s, q) - 1);
+            return { pos: firstNonBlank(s, q), lw: true };
+        case '0': case 'Home':
+            return { pos: ls };
+        case '^':
+            return { pos: firstNonBlank(s, p) };
+        case '$': case 'End':
+            V.goal = Infinity;
+            return { pos: lineEnd(s, linesDown(s, p, n - 1)), vert: true };
+        case 'w': case 'W':
+            if (op === 'c' && cls(s[p]) !== 0) return motion(k === 'w' ? 'e' : 'E', s, p, n, hasCount, op);
+            for (i = 0; i < n; i++) q = wordFwd(s, q, k === 'W');
+            if (op) {   // dw on a line's last word stops at the line end
+                var seg = s.slice(p, q), nl = seg.lastIndexOf('\n');
+                if (nl >= 0 && /^\s*$/.test(seg.slice(nl))) q = p + nl;
+            }
+            return { pos: q };
+        case 'b': case 'B':
+            for (i = 0; i < n; i++) q = wordBack(s, q, k === 'B');
+            return { pos: q };
+        case 'e': case 'E':
+            for (i = 0; i < n; i++) q = wordEnd(s, q, k === 'E');
+            return { pos: q, inc: true };
+        case 'G':
+            q = hasCount ? lineAt(s, n) : lineStart(s, s.length);
+            return { pos: firstNonBlank(s, q), lw: true };
+        case 'gg':
+            return { pos: firstNonBlank(s, lineAt(s, hasCount ? n : 1)), lw: true };
+        case '}':
+            for (i = 0; i < n; i++) q = paraFwd(s, q);
+            return { pos: q };
+        case '{':
+            for (i = 0; i < n; i++) q = paraBack(s, q);
+            return { pos: q };
+        case ';': case ',':
+            if (!V.lastFind) return null;
+            d = V.lastFind.kind;
+            if (k === ',') d = { f: 'F', F: 'f', t: 'T', T: 't' }[d];
+            return findMotion(d, V.lastFind.ch, s, p, n, true);
+        case 'n': case 'N':
+            if (!V.lastSearch) { message('E35: No previous regular expression'); return null; }
+            d = V.lastSearch.dir * (k === 'n' ? 1 : -1);
+            for (i = 0; i < n; i++) {
+                var j = findText(s, V.lastSearch.t, d > 0 ? q + 1 : q - 1, d);
+                if (j < 0) { message('E486: Pattern not found: ' + V.lastSearch.t); return null; }
+                q = j;
+            }
+            return { pos: q };
+        case 'C-d': case 'C-u': case 'C-f': case 'C-b':
+            d = pageLines();
+            if (k === 'C-d' || k === 'C-u') d = Math.max(1, d >> 1);
+            if (k === 'C-u' || k === 'C-b') d = -d;
+            q = firstNonBlank(s, vmove(s, p, d, { goal: 0 }));
+            return { pos: q, lw: true };
+        }
+        return null;
+    }
+    function vimOperate(op, from, to, lw) {
+        var s = ta.value, text = s.slice(from, to), wasVisual = V.mode !== 'normal';
+        var p = ta.selectionStart;
+        V.mode = 'normal';
+        if (lw) {
+            V.reg = { text: text + '\n', lw: true };
+            if (op === 'y') { clip(V.reg.text); setCaret(wasVisual ? from : p); return; }
+            if (op === 'c') { edit(from, to, ''); vimInsert(from); return; }
+            var df = from, dt = to;
+            if (dt < s.length) dt++; else if (df > 0) df--;
+            edit(df, dt, '');
+            var ns = ta.value;
+            setCaret(firstNonBlank(ns, Math.min(df, ns.length)));
+            return;
+        }
+        V.reg = { text: text, lw: false };
+        if (op === 'y') { clip(text); setCaret(from); return; }
+        edit(from, to, '');
+        if (op === 'c') { vimInsert(from); return; }
+        setCaret(clampN(ta.value, from));
+    }
+    function vimApply(m, s, p) {
+        if (!m) { vimReset(); return; }
+        V.keepGoal = !!m.vert;
+        if (V.op) {
+            var op = V.op, a = Math.min(p, m.pos), b = Math.max(p, m.pos);
+            vimReset();
+            if (m.lw) vimOperate(op, lineStart(s, a), lineEnd(s, b), true);
+            else vimOperate(op, a, Math.min(s.length, b + (m.inc && m.pos >= p ? 1 : 0)), false);
+            return;
+        }
+        vimReset();
+        if (V.mode === 'visual' || V.mode === 'vline') { V.cur = clampN(s, m.pos); showVisual(); }
+        else setCaret(clampN(s, m.pos));
+    }
+    function vimPut(after, s, p, n) {
+        var r = V.reg;
+        if (!r.text) return;
+        var t = r.text.repeat(n), at;
+        if (r.lw) {
+            if (after) {
+                at = lineEnd(s, p);
+                edit(at, at, '\n' + t.slice(0, -1));
+                setCaret(firstNonBlank(ta.value, at + 1));
+            } else {
+                at = lineStart(s, p);
+                edit(at, at, t);
+                setCaret(firstNonBlank(ta.value, at));
+            }
+        } else {
+            at = after ? Math.min(p + 1, lineEnd(s, p)) : p;
+            edit(at, at, t);
+            setCaret(at + t.length - 1);
+        }
+    }
+    function vimJoin(p, n) {
+        for (var i = 0; i < Math.max(1, n - 1); i++) {
+            var s = ta.value, le = lineEnd(s, p);
+            if (le >= s.length) break;
+            var j = le + 1;
+            while (j < s.length && (s[j] === ' ' || s[j] === '\t')) j++;
+            var sep = (j >= s.length || s[j] === '\n' || le === lineStart(s, le) ||
+                       s[le - 1] === ' ') ? '' : ' ';
+            edit(le, j, sep);
+            p = le;
+        }
+        setCaret(p);
+    }
+    function vimEx() {
+        mbOpen({
+            prompt: ':', emptyCancel: true,
+            cancel: function () {},
+            enter: function (t) {
+                t = t.trim();
+                var s = ta.value;
+                if (t === 'w' || t === 'w!') saveInPlace();
+                else if (/^(wq|x)!?$/.test(t)) save();
+                else if (t === 'q') {
+                    if (dirty()) message('E37: No write since last change (add ! to override)');
+                    else quit(false);
+                } else if (t === 'q!') quit(true);
+                else if (/^\d+$/.test(t)) setCaret(clampN(s, firstNonBlank(s, lineAt(s, parseInt(t, 10) || 1))));
+                else if (t === '$') setCaret(clampN(s, firstNonBlank(s, lineStart(s, s.length))));
+                else if (t) message('E492: Not an editor command: ' + t);
+                reveal(ta.selectionStart);
+            }
+        });
+    }
+    function vimSearch(dir, origin) {
+        function at(t) { return findText(ta.value, t, dir > 0 ? origin + 1 : origin - 1, dir); }
+        mbOpen({
+            prompt: dir > 0 ? '/' : '?', emptyCancel: true,
+            change: function (t) {
+                var i = at(t);
+                if (i >= 0) { ta.setSelectionRange(i, i + t.length); reveal(i); }
+                else setCaret(origin);
+            },
+            enter: function (t) {
+                if (!t && V.lastSearch) t = V.lastSearch.t;
+                if (!t) { setCaret(origin); return; }
+                V.lastSearch = { t: t, dir: dir };
+                var i = at(t);
+                if (i < 0) { message('E486: Pattern not found: ' + t); i = origin; }
+                setCaret(i);
+                reveal(i);
+            },
+            cancel: function () { setCaret(origin); reveal(origin); }
+        });
+    }
+    function vimNormalCmd(k, s, p) {
+        var n = vimCount(), ls = lineStart(s, p), le = lineEnd(s, p), q, i;
+        switch (k) {
+        case 'd': case 'c': case 'y':
+            V.op = k; V.opCount = V.count; V.count = '';
+            return true;
+        case 'i': vimInsert(p); return true;
+        case 'a': vimInsert(Math.min(p + 1, le)); return true;
+        case 'I': vimInsert(firstNonBlank(s, p)); return true;
+        case 'A': vimInsert(le); return true;
+        case 'o': q = indentOf(s, p); edit(le, le, '\n' + q); vimInsert(le + 1 + q.length); return true;
+        case 'O': q = indentOf(s, p); edit(ls, ls, q + '\n'); vimInsert(ls + q.length); return true;
+        case 'x': case 'Delete': if (p < le) vimOperate('d', p, Math.min(le, p + n), false); return true;
+        case 'X': if (p > ls) vimOperate('d', Math.max(ls, p - n), p, false); return true;
+        case 'D': vimOperate('d', p, le, false); return true;
+        case 'C': vimOperate('c', p, le, false); return true;
+        case 's': vimOperate('c', p, Math.min(le, p + n), false); return true;
+        case 'S': vimOperate('c', ls, lineEnd(s, linesDown(s, p, n - 1)), true); return true;
+        case 'Y': vimOperate('y', ls, lineEnd(s, linesDown(s, p, n - 1)), true); return true;
+        case 'p': case 'P': vimPut(k === 'p', s, p, n); return true;
+        case 'u': case 'C-r':
+            for (i = 0; i < n; i++) hist(k === 'u' ? 'undo' : 'redo');
+            setCaret(clampN(ta.value, ta.selectionStart));
+            return true;
+        case 'J': vimJoin(p, n); return true;
+        case '~':
+            q = Math.min(le, p + n);
+            if (p < le) { edit(p, q, swapCase(s.slice(p, q))); setCaret(clampN(ta.value, q)); }
+            return true;
+        case 'v': case 'V':
+            V.mode = k === 'v' ? 'visual' : 'vline';
+            V.anchor = V.cur = p;
+            showVisual();
+            return true;
+        case ':': vimEx(); return true;
+        case '/': case '?': vimSearch(k === '/' ? 1 : -1, p); return true;
+        }
+        return k.length === 1;   // swallow other characters; Tab, PageDown... stay native
+    }
+    function vimVisualCmd(k, s) {
+        var lw = V.mode === 'vline', a = Math.min(V.anchor, V.cur), b = Math.max(V.anchor, V.cur);
+        var from = lw ? lineStart(s, a) : a, to = lw ? lineEnd(s, b) : Math.min(s.length, b + 1), t, ins;
+        switch (k) {
+        case 'v': case 'V':
+            t = k === 'v' ? 'visual' : 'vline';
+            if (V.mode === t) { V.mode = 'normal'; setCaret(clampN(s, V.cur)); }
+            else { V.mode = t; showVisual(); }
+            return true;
+        case 'o': t = V.anchor; V.anchor = V.cur; V.cur = t; showVisual(); return true;
+        case 'd': case 'x': case 'X': case 'Delete': vimOperate('d', from, to, lw); return true;
+        case 'y': vimOperate('y', from, to, lw); return true;
+        case 'c': case 's': vimOperate('c', from, to, lw); return true;
+        case 'p': case 'P':
+            t = V.reg;
+            ins = t.lw ? (lw ? t.text.slice(0, -1) : '\n' + t.text) : t.text;
+            V.reg = { text: s.slice(from, to) + (lw ? '\n' : ''), lw: lw };
+            V.mode = 'normal';
+            edit(from, to, ins);
+            setCaret(clampN(ta.value, from));
+            return true;
+        case '~': case 'u': case 'U':
+            t = s.slice(from, to);
+            V.mode = 'normal';
+            edit(from, to, k === 'u' ? t.toLowerCase() : k === 'U' ? t.toUpperCase() : swapCase(t));
+            setCaret(clampN(ta.value, from));
+            return true;
+        }
+        return k.length === 1;
+    }
+    function vimDispatch(k, s, p, visual) {
+        var pend = V.pending, m;
+        if (pend) {
+            V.pending = null;
+            if (k === 'Escape') { vimReset(); return true; }
+            if (pend === 'r') {
+                var n = vimCount(), le = lineEnd(s, p);
+                if (k.length === 1 && p + n <= le) { edit(p, p + n, k.repeat(n)); setCaret(p + n - 1); }
+                vimReset();
+                return true;
+            }
+            if (pend === 'g') {
+                if (k === 'g') vimApply(motion('gg', s, p, vimCount(), vimHasCount(), V.op), s, p);
+                else vimReset();
+                return true;
+            }
+            if (pend === 'z') {
+                if (k === 'z' || k === '.') scrollTo(p, 'center');
+                else if (k === 't' || k === 'Enter') scrollTo(p, 'top');
+                else if (k === 'b' || k === '-') scrollTo(p, 'bottom');
+                vimReset();
+                return true;
+            }
+            if (pend === 'Z') {
+                if (k === 'Z') { if (dirty()) save(); else quit(false); }
+                else if (k === 'Q') quit(true);
+                vimReset();
+                return true;
+            }
+            if (pend === 'i' || pend === 'a') {
+                var o = textObject(k, s, p, pend === 'a');
+                if (o && V.op) { var op = V.op; vimReset(); vimOperate(op, o.from, o.to, false); }
+                else if (o) { vimReset(); V.anchor = o.from; V.cur = Math.max(o.from, o.to - 1); showVisual(); }
+                else vimReset();
+                return true;
+            }
+            if (k.length !== 1) { vimReset(); return true; }   // f t F T need a char
+            V.lastFind = { kind: pend, ch: k };
+            vimApply(findMotion(pend, k, s, p, vimCount(), false), s, p);
+            return true;
+        }
+        if (/^[1-9]$/.test(k) || (k === '0' && V.count)) { V.count += k; return true; }
+        if (k === 'Escape') {
+            if (visual) { V.mode = 'normal'; setCaret(clampN(s, V.cur)); }
+            vimReset();
+            return true;
+        }
+        if (V.op && k === V.op) {           // dd cc yy
+            var op2 = V.op, e = linesDown(s, p, vimCount() - 1);
+            vimReset();
+            vimOperate(op2, lineStart(s, p), lineEnd(s, e), true);
+            return true;
+        }
+        if ((V.op || visual) && (k === 'i' || k === 'a')) { V.pending = k; return true; }
+        if ('gftFT'.indexOf(k) >= 0 && k.length === 1 ||
+            (!V.op && (k === 'z' || (!visual && (k === 'r' || k === 'Z'))))) {
+            V.pending = k;
+            return true;
+        }
+        m = motion(k, s, p, vimCount(), vimHasCount(), V.op);
+        if (m) { vimApply(m, s, p); return true; }
+        if (k === 'n' || k === 'N' || k === ';' || k === ',') { vimReset(); return true; }
+        if (V.op) { vimReset(); return true; }
+        var r = visual ? vimVisualCmd(k, s) : vimNormalCmd(k, s, p);
+        if (!V.op) V.count = '';
+        return r;
+    }
+    function vimKey(name) {
+        if (V.mode === 'insert') {
+            if (name !== 'Escape' && name !== 'C-[') return false;
+            vimToNormal();
+            vimRefresh();
+            return true;
+        }
+        if (/^(M-|s-)/.test(name) || (/^C-/.test(name) && !VCTRL[name])) return false;
+        if (name === 'C-[') name = 'Escape';
+        var s = ta.value, visual = V.mode !== 'normal';
+        var p = visual ? V.cur : ta.selectionStart;
+        V.keepGoal = false;
+        var handled = vimDispatch(name, s, p, visual);
+        if (!V.keepGoal && !V.pending && !V.count) V.goal = null;
+        if (handled && !mb) reveal(V.mode === 'visual' || V.mode === 'vline' ? V.cur : point());
+        vimRefresh();
+        return handled;
+    }
+
+    // ---- wiring -------------------------------------------------------
+    function refreshMode() {
+        if (keymap === 'vim') vimRefresh();
+        else {
+            ta.classList.remove('vim-normal');
+            setMode(keymap === 'emacs' && E.prefix ? 'C-x-' : '');
+        }
+    }
+    function setKeymap(k) {
+        keymap = k;
+        try { localStorage.setItem(STORE, k); } catch (e) { /* ignore */ }
+        mb = null;
+        clearTimeout(msgTimer); msgTimer = null;
+        E.mark = null; E.prefix = null;
+        V.mode = 'normal';
+        vimReset();
+        if (k === 'vim') setCaret(clampN(ta.value, ta.selectionStart));
+        refreshMode();
+    }
+
+    ta.addEventListener('keydown', function (ev) {
+        if (ev.isComposing || ev.keyCode === 229) return;
+        var name = keyName(ev);
+        if (!name) return;
+        if (mb && mbKey(ev, name)) { ev.preventDefault(); return; }
+        if (name === 's-s' || (name === 'C-s' && keymap !== 'emacs')) {
+            ev.preventDefault();
+            saveInPlace();
+            return;
+        }
+        if (keymap === 'emacs') emacsKey(ev, name);
+        else if (keymap === 'vim' && vimKey(name)) ev.preventDefault();
+    });
+    // Vim normal and visual mode: nothing reaches the text except our
+    // own edits (this also stops paste, cut, drop and on-screen keyboards).
+    ta.addEventListener('beforeinput', function (ev) {
+        if (keymap === 'vim' && V.mode !== 'insert' && !internal) ev.preventDefault();
+    });
+    ta.addEventListener('input', function () {
+        if (internal) return;
+        E.mark = null;
+        E.lastKill = false;
+    });
+    ta.addEventListener('mousedown', function () {
+        if (mb) { var m = mb; mbClose(); m.cancel(); }
+        E.mark = null; E.goal = null; E.lastKill = false;
+        V.goal = null;
+    });
+    // Vim: a mouse selection becomes visual mode; a click leaves it.
+    ta.addEventListener('mouseup', function () {
+        if (keymap !== 'vim' || V.mode === 'insert') return;
+        setTimeout(function () {
+            var a = ta.selectionStart, b = ta.selectionEnd;
+            vimReset();
+            if (a !== b) {
+                var back = ta.selectionDirection === 'backward';
+                if (V.mode === 'normal') V.mode = 'visual';
+                V.anchor = back ? b - 1 : a;
+                V.cur = back ? a : b - 1;
+            } else {
+                V.mode = 'normal';
+                setCaret(clampN(ta.value, a));
+            }
+            vimRefresh();
+        }, 0);
+    });
+
+    try { keymap = localStorage.getItem(STORE) || 'standard'; } catch (e) { /* ignore */ }
+    if (['standard', 'emacs', 'vim'].indexOf(keymap) < 0) keymap = 'standard';
+    if (select) {
+        select.value = keymap;
+        var label = select.closest('label');
+        if (label) label.hidden = false;
+        select.addEventListener('change', function () { setKeymap(select.value); ta.focus(); });
+    }
+    setKeymap(keymap);
+})();
