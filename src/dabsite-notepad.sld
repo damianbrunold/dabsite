@@ -204,7 +204,12 @@
                                        (placeholder "suchen")
                                        (value ,(or q ""))))
                                    (button (@ (type "submit")) "Suchen")
-                                   (a (@ (class "btn") (href "/notes/new"))
+                                   (a (@
+                                       (class "btn")
+                                       (href "/notes/new")
+                                       (data-edit-shortcut #t)
+                                       (aria-keyshortcuts "F2")
+                                       (title "Neue Notiz (F2 oder C-x C-f)"))
                                       "Neue Notiz")))
                      ,(cond ((null? notes)
                              `(p (@ (class "empty")) "Noch keine Notizen."))
@@ -243,7 +248,11 @@
                                             (class "btn")
                                             (href
                                              ,(string-append "/notes/" name
-                                                             "/edit")))
+                                                             "/edit"))
+                                            (data-edit-shortcut #t)
+                                            (aria-keyshortcuts "F2")
+                                            (title
+                                             "Bearbeiten (F2 oder C-x C-f)"))
                                            "Bearbeiten")
                                           (form
                                            (@

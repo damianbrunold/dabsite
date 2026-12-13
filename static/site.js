@@ -57,6 +57,49 @@
     window.addEventListener('pageshow', function () { toggle.checked = false; });
 })();
 
+// Edit shortcut: on pages with something to edit (a page, a note, the
+// diary), F2 or C-x C-f (Emacs' find-file) follows the link marked
+// data-edit-shortcut. Not while typing in a field, where the keys
+// belong to the field (and the editor's own key bindings).
+(function () {
+    var link = document.querySelector('a[data-edit-shortcut]');
+    if (!link) return;
+    var cx = false, cxTimer = null;
+    function typing(el) {
+        if (!el) return false;
+        var tag = el.tagName;
+        return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' ||
+            el.isContentEditable;
+    }
+    document.addEventListener('keydown', function (ev) {
+        if (ev.isComposing || typing(ev.target)) return;
+        var plain = !ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey;
+        if (ev.key === 'F2' && plain) {
+            ev.preventDefault();
+            window.location.href = link.href;
+            return;
+        }
+        var ctrlOnly = ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey;
+        var k = (ev.key || '').toLowerCase();
+        if (ctrlOnly && k === 'x') {
+            // the prefix; C-x outside a field would only cut nothing
+            ev.preventDefault();
+            cx = true;
+            clearTimeout(cxTimer);
+            cxTimer = setTimeout(function () { cx = false; }, 2000);
+            return;
+        }
+        if (cx && ctrlOnly && k === 'f') {
+            // C-f alone stays the browser's find
+            ev.preventDefault();
+            cx = false;
+            window.location.href = link.href;
+            return;
+        }
+        if (ev.key !== 'Control') cx = false;
+    });
+})();
+
 // Feed entries: intercept the per-entry mark-read POST so the entry vanishes
 // in place. Without JS this still works via a full-page reload.
 (function () {

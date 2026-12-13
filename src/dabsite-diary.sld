@@ -1057,7 +1057,10 @@
              (body `((div (@ (class "diary-write"))
                           (a (@ (class "btn diary-write-btn")
                                 (href "/diary/today")
-                                (autofocus #t))
+                                (autofocus #t)
+                                (data-edit-shortcut #t)
+                                (aria-keyshortcuts "F2")
+                                (title "Schreiben (F2 oder C-x C-f)"))
                              ,(if todays
                                   "Heute weiterschreiben"
                                   "Heute schreiben"))
@@ -1099,7 +1102,10 @@
                               '())
                         (div (@ (class "actions"))
                              (a (@ (class "btn")
-                                   (href ,(day-href day "/edit?from=day")))
+                                   (href ,(day-href day "/edit?from=day"))
+                                   (data-edit-shortcut #t)
+                                   (aria-keyshortcuts "F2")
+                                   (title "Bearbeiten (F2 oder C-x C-f)"))
                                 ,(if e "Bearbeiten" "Schreiben"))
                              ,@(if e
                                    `((form

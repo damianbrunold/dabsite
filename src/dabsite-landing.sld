@@ -114,7 +114,11 @@
                                          (a
                                           (@
                                            (href
-                                            ,(string-append "/edit/" slug)))
+                                            ,(string-append "/edit/" slug))
+                                           (data-edit-shortcut #t)
+                                           (aria-keyshortcuts "F2")
+                                           (title
+                                            "Bearbeiten (F2 oder C-x C-f)"))
                                           "Bearbeiten")))
                                       '()))))
                       (html-response (render-page
