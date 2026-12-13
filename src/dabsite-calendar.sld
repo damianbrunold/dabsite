@@ -1387,6 +1387,16 @@
 
     (define (events-qs show-events?) (if show-events? "&events=1" ""))
 
+;; The view being rendered (its href), so links to a single date's
+    ;; detail page can carry ?back= and its back link returns there.
+    (define current-view (make-parameter #f))
+
+    ;; "?back=<href>" for detail links, or "" (default: /calendar).
+    (define (back-qs back)
+      (if (and back (not (string=? back "/calendar")))
+          (string-append "?back=" (percent-encode back))
+          ""))
+
     (define (view-href view d show-events?)
       (string-append "/calendar?view=" view "&d="
                      (format-date d)
@@ -1538,7 +1548,8 @@
     (define (occ-href occ)
       (let ((p (assq 'href occ)))
         (cond (p (cdr p))
-              (else (string-append "/calendar/" (cdr (assq 'id occ)))))))
+              (else (string-append "/calendar/" (cdr (assq 'id occ))
+                                   (back-qs (current-view)))))))
 
     (define (occ-extra-class occ)
       (let ((p (assq 'extra-class occ))) (if p (cdr p) "")))
@@ -1602,7 +1613,8 @@
     (define agenda-window-days 30)
 
     (define (render-agenda req auth cfg anchor cats prefill show-events?)
-      (let* ((s (load-settings cfg))
+      (parameterize ((current-view (view-href "agenda" anchor show-events?)))
+        (let* ((s (load-settings cfg))
              (today (db-today cfg))
              (from anchor)
              (to (date+days anchor (- agenda-window-days 1)))
@@ -1627,7 +1639,7 @@
                                                           s
                                                           today))
                                        groups))))))
-        (page req auth "Kalender" body)))
+        (page req auth "Kalender" body))))
 
     ;; ---- month view ----
 
@@ -1640,7 +1652,8 @@
         (date+days first (- (- wd 1)))))
 
     (define (render-month req auth cfg anchor cats prefill show-events?)
-      (let* ((s (load-settings cfg))
+      (parameterize ((current-view (view-href "month" anchor show-events?)))
+        (let* ((s (load-settings cfg))
              (today (db-today cfg))
              (grid-start (month-grid-start anchor))
              (last (list (car anchor)
@@ -1692,7 +1705,7 @@
                                                                   today))
                                                row))))
                                       (chunk-of cells 7)))))))
-        (page req auth "Kalender" body)))
+        (page req auth "Kalender" body))))
 
     (define (group-occs-by-day occs)
       ;; alist date -> list of occs
@@ -1801,7 +1814,8 @@
       (let ((wd (weekday-of anchor))) (date+days anchor (- (- wd 1)))))
 
     (define (render-week req auth cfg anchor cats prefill show-events?)
-      (let* ((s (load-settings cfg))
+      (parameterize ((current-view (view-href "week" anchor show-events?)))
+        (let* ((s (load-settings cfg))
              (today (db-today cfg))
              (from (week-grid-start anchor))
              (to (date+days from 6))
@@ -1863,7 +1877,7 @@
                                            ,@(map occurrence-row-sxml
                                                   occs))))))
                                  (iota 7))))))
-        (page req auth "Kalender" body)))
+        (page req auth "Kalender" body))))
 
     ;; ---- year view: one week per line ----
 
@@ -1914,7 +1928,8 @@
                    '()))))
 
     (define (render-year req auth cfg anchor cats prefill show-events?)
-      (let* ((s (load-settings cfg))
+      (parameterize ((current-view (view-href "year" anchor show-events?)))
+        (let* ((s (load-settings cfg))
              (today (db-today cfg))
              (year (car anchor))
              (from (week-grid-start (list year 1 1)))
@@ -2004,7 +2019,7 @@
                                      (iota weeks))))))))
         (page req auth
               (string-append "Kalender " (number->string year))
-              body)))
+              body))))
 
     ;; ---- settings ----
 
@@ -2066,8 +2081,11 @@
 
     ;; ---- detail / edit ----
 
-    (define (render-detail req auth cfg id cats)
-      (let ((row (find-event cfg id)))
+    ;; back: the calendar view to return to (from ?back=, checked).
+    (define (render-detail req auth cfg id cats back)
+      (let ((row (find-event cfg id))
+            (back-field `(input (@ (type "hidden") (name "back")
+                                   (value ,back)))))
         (cond ((not row) (render-error 404 "Termin nicht gefunden."))
               (else (let* ((id (number->string id))
                            (title (row-field row "title"))
@@ -2085,7 +2103,7 @@
                                     (h1 ,title)
                                     " "
                                     (a (@ (class "back")
-                                          (href "/calendar"))
+                                          (href ,back))
                                        "← Kalender"))
                                    (section
                                     (@ (class "cal-detail-meta"))
@@ -2114,6 +2132,7 @@
                                         ,(string-append "/calendar/" id
                                                         "/edit"))
                                        (class "panel cal-edit"))
+                                         ,back-field
                                     (label
                                      "Titel "
                                      (input
@@ -2189,6 +2208,7 @@
                                           (class "inline")
                                           (data-confirm
                                            "Die ganze Serie löschen?"))
+                                         ,back-field
                                          (input
                                           (@ (type "hidden")
                                              (name "scope")
@@ -2204,6 +2224,7 @@
                                           (class "inline")
                                           (data-confirm
                                            "Diesen Termin löschen?"))
+                                         ,back-field
                                          (button (@ (class "linkish danger"))
                                                  "Löschen"))))
                                    ;; Per-occurrence skip is only meaningful for series.
@@ -2218,6 +2239,7 @@
                                            ,(string-append "/calendar/" id
                                                            "/skip"))
                                           (class "inline"))
+                                         ,back-field
                                          (input
                                           (@ (type "date")
                                              (name "date")
@@ -2234,6 +2256,7 @@
                                           (class "inline")
                                           (data-confirm
                                            "Die Serie vor diesem Datum beenden? Spätere Termine entfallen."))
+                                         ,back-field
                                          (input
                                           (@ (type "date")
                                              (name "date")
@@ -2581,7 +2604,9 @@
                                        auth
                                        cfg
                                        id
-                                       (list-categories cfg))))))))
+                                       (list-categories cfg)
+                                       (safe-back (param-or req "back"
+                                                            "")))))))))
 
       ;; -- POST /calendar/:id/edit --
       (router-add! router "POST" "/calendar/:id/edit"
@@ -2616,17 +2641,24 @@
                                        category
                                        rrule)
                                       (redirect
-                                       (string-append
-                                        "/calendar/"
-                                        (number->string id)))))))))
+                                       (flash-url
+                                        (string-append
+                                         "/calendar/"
+                                         (number->string id)
+                                         (back-qs (safe-back
+                                                   (form-ref form "back" ""))))
+                                        "saved"))))))))
 
       ;; -- POST /calendar/:id/delete --
       (router-add! router "POST" "/calendar/:id/delete"
         (require-auth auth
                       (lambda (req params)
-                        (let ((id (string->number (params-ref params "id"))))
+                        (let ((id (string->number (params-ref params "id")))
+                              (form (http-request-form req)))
                           (when id (delete-event! cfg id))
-                          (redirect (flash-url "/calendar" "deleted"))))))
+                          (redirect (flash-url (safe-back
+                                                (form-ref form "back" ""))
+                                               "deleted"))))))
 
       ;; -- POST /calendar/:id/skip (single occurrence) --
       (router-add! router "POST" "/calendar/:id/skip"
@@ -2636,8 +2668,13 @@
                                (form (http-request-form req))
                                (d (parse-iso-date (form-ref form "date" ""))))
                           (when (and id d) (add-exdate! cfg id d))
-                          (redirect (flash-url (string-append "/calendar/"
-                                                   (number->string id)) "skipped"))))))
+                          (redirect (flash-url (string-append
+                                                "/calendar/"
+                                                (number->string id)
+                                                (back-qs (safe-back
+                                                          (form-ref form "back"
+                                                                    ""))))
+                                               "skipped"))))))
 
       ;; -- POST /calendar/:id/until (end series before date) --
       (router-add! router "POST" "/calendar/:id/until"
@@ -2648,8 +2685,13 @@
                                (d (parse-iso-date (form-ref form "date" ""))))
                           (when (and id d)
                             (truncate-recurrence-until! cfg id d))
-                          (redirect (flash-url (string-append "/calendar/"
-                                                   (number->string id)) "ended"))))))
+                          (redirect (flash-url (string-append
+                                                "/calendar/"
+                                                (number->string id)
+                                                (back-qs (safe-back
+                                                          (form-ref form "back"
+                                                                    ""))))
+                                               "ended"))))))
 
       ;; -- GET /calendar.ics --
       (router-add! router "GET" "/calendar.ics"
