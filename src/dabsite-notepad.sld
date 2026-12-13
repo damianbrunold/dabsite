@@ -283,7 +283,9 @@
              ;; JS this is a plain form.
              (page-body `((form (@ (method "post")
                                    (action ,form-action)
-                                   (class "note-edit"))
+                                   (class "note-edit editor-form")
+                                   (data-editor-saved
+                                    ,(and (not new?) cancel-href)))
                                 (div (@ (class "editor-bar"))
                                      (h1 ,(if new? "New note" name))
                                      ,@(if
@@ -302,15 +304,7 @@
                                            `((p (@ (class "error")) ,err))
                                            '())
                                      (span (@ (class "spacer")))
-                                     (label
-                                      (@ (class "keymap") (hidden #t))
-                                      (span (@ (class "keymap-label")) "Keys")
-                                      (select
-                                       (@ (data-keymap-select #t))
-                                       (option (@ (value "standard"))
-                                               "Standard")
-                                       (option (@ (value "emacs")) "Emacs")
-                                       (option (@ (value "vim")) "Vim")))
+                                     ,(keymap-select-sxml)
                                      (button (@ (type "submit")) "Save")
                                      (a
                                       (@ (href ,cancel-href)
@@ -339,7 +333,7 @@
                                           "New note"
                                           (string-append "Edit " name)))
                                      (cons 'active 'notes)
-                                     (cons 'body-class "editor note-editor"))
+                                     (cons 'body-class "editor full-editor"))
                                     (html->string page-body)))))
 
     (define (handle-create req params cfg auth)

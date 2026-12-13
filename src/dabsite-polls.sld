@@ -609,7 +609,7 @@
                      ,@(if msg `((p (@ (class "error")) ,msg)) '())
                      (form (@ (method "post")
                               (action "/polls")
-                              (class "page-edit"))
+                              (class "page-edit editor-form"))
                            (label "Title "
                                   (input
                                    (@ (type "text")
@@ -629,16 +629,25 @@
                                    (@ (name "options")
                                       (rows "8")
                                       (required #t)
+                                      (spellcheck "false")
+                                      (data-editor #t)
                                       (placeholder
                                        ,(raw
                                          "Mon 2pm&#10;Tue 6pm&#10;Wed 9am")))))
+                           ;; Status line and keymap for the options
+                           ;; editor (site.js; Emacs/Vim keys).
+                           (div (@ (class "editor-status"))
+                                (span (@ (class "mode")
+                                         (data-editor-mode #t)))
+                                ,(keymap-select-sxml))
                            (label "Closes at (optional) "
                                   (input
                                    (@ (type "datetime-local")
                                       (name "closes_at"))))
                            (div (@ (class "actions"))
                                 (button (@ (type "submit")) "Create")
-                                (a (@ (href "/polls")) "Cancel"))))))
+                                (a (@ (href "/polls") (data-editor-cancel #t))
+                                   "Cancel"))))))
         (html-response (render-page req auth
                                     '((title . "New poll")
                                       (active . polls)

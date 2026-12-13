@@ -135,37 +135,48 @@
              (cancel-href (if (string=? slug "home")
                               "/"
                               (string-append "/p/" slug)))
-             (body `((h1 "Edit: " ,slug)
-                     (form (@ (method "post")
+             ;; Same full-viewport layout as the note editor: a toolbar
+             ;; (title, format, keymap, Save, Cancel), the source
+             ;; textarea taking the rest, a status line. site.js binds
+             ;; the textarea (data-editor) to Emacs/Vim keys.
+             (body `((form (@ (method "post")
                               (action ,(string-append "/edit/" slug))
-                              (class "page-edit"))
-                           (label "Title"
-                                  (input
-                                   (@ (type "text")
-                                      (name "title")
-                                      (value ,title)
-                                      (required #t))))
-                           (label "Format"
-                                  (select
-                                   (@ (name "format"))
-                                   (option
-                                    (@ (value "markdown")
-                                       (selected
-                                        ,(string=? format "markdown")))
-                                    "Markdown")
-                                   (option
-                                    (@ (value "html")
-                                       (selected ,(string=? format "html")))
-                                    "HTML fragment")))
-                           (label "Source"
-                                  (textarea
-                                   (@ (name "source")
-                                      (rows "20")
-                                      (required #t))
-                                   ,source))
-                           (div (@ (class "actions"))
+                              (class "page-edit editor-form")
+                              (data-editor-saved ,cancel-href))
+                           (div (@ (class "editor-bar"))
+                                (h1 ,slug)
+                                (input (@ (type "text")
+                                          (name "title")
+                                          (value ,title)
+                                          (aria-label "Title")
+                                          (placeholder "Title")
+                                          (required #t)))
+                                (select
+                                 (@ (name "format") (aria-label "Format"))
+                                 (option
+                                  (@ (value "markdown")
+                                     (selected ,(string=? format "markdown")))
+                                  "Markdown")
+                                 (option
+                                  (@ (value "html")
+                                     (selected ,(string=? format "html")))
+                                  "HTML fragment"))
+                                (span (@ (class "spacer")))
+                                ,(keymap-select-sxml)
                                 (button (@ (type "submit")) "Save")
-                                (a (@ (href ,cancel-href)) "Cancel"))))))
+                                (a (@ (href ,cancel-href)
+                                      (data-editor-cancel #t))
+                                   "Cancel"))
+                           (textarea (@ (name "source")
+                                        (aria-label "Source")
+                                        (spellcheck "false")
+                                        (data-editor #t)
+                                        (autofocus #t)
+                                        (required #t))
+                                     ,source)
+                           (div (@ (class "editor-status"))
+                                (span (@ (class "mode")
+                                         (data-editor-mode #t))))))))
         (html-response (render-page req auth
                                     (list
                                      (cons 'title
@@ -173,7 +184,7 @@
                                      (cons
                                       'active
                                       (if (string=? slug "home") 'home #f))
-                                     (cons 'body-class "editor"))
+                                     (cons 'body-class "editor full-editor"))
                                     (html->string body)))))
 
     (define (page-row-sxml row)

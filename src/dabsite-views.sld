@@ -5,6 +5,7 @@
           (scm net http response)
           (dabsite auth))
   (export html-response
+          keymap-select-sxml
           render-error
           render-page)
   (begin
@@ -27,6 +28,16 @@
     ;; should build SXML directly and pass that through; render-page
     ;; accepts either.
     ;; ------------------------------------------------------------
+
+    ;; Keymap chooser for the text editors (textarea[data-editor]).
+    ;; Hidden until site.js, which implements the bindings, un-hides it.
+    (define (keymap-select-sxml)
+      '(label (@ (class "keymap") (hidden #t))
+              (span (@ (class "keymap-label")) "Keys")
+              (select (@ (data-keymap-select #t) (aria-label "Key bindings"))
+                      (option (@ (value "standard")) "Standard")
+                      (option (@ (value "emacs")) "Emacs")
+                      (option (@ (value "vim")) "Vim"))))
 
     (define (opt-ref opts key default)
       (let ((p (assq key opts))) (if p (cdr p) default)))
