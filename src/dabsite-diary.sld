@@ -11,13 +11,13 @@
           (scm net http request)
           (except (scm net http response) html-response)
           (scm net http route)
+          (scm uri)
           (dabsite auth)
           (dabsite db)
           (dabsite util)
           (dabsite views))
   (export install-diary-routes!
           ;; exposed for tests and bin/diary-normalize.scm
-          diary-snippet
           format-diary-text
           iso->ymd
           join-texts
@@ -28,6 +28,8 @@
           stamp-text
           strip-dangling-stamp
           trim-blank-lines
+          unwrap-parsed
+          unwrap-text
           valid-iso-date?
           ymd->dotted
           ymd->iso)
@@ -205,6 +207,23 @@
                          ls))))
         (reverse back)))
 
+    (define (separator-line? line)
+      ;; "---" / "-----": the old files' divider between entries
+      (let ((t (string-trim-both line)))
+        (and (>= (string-length t) 3) (string-every #\- t))))
+
+    (define (trim-entry-lines lines)
+      ;; Blank lines and divider lines at the start and end of an
+      ;; imported entry go; dividers inside it (a second sitting on the
+      ;; same day) stay.
+      (let ((ls (trim-blank-line-list lines)))
+        (cond ((and (pair? ls) (separator-line? (car ls)))
+               (trim-entry-lines (cdr ls)))
+              ((and (pair? ls)
+                    (separator-line? (list-ref ls (- (length ls) 1))))
+               (trim-entry-lines (reverse (cdr (reverse ls)))))
+              (else ls))))
+
     (define (trim-blank-lines s)
       "Drops blank lines at the start and end of s (and the final
        newline); the lines in between stay as they are."
@@ -227,6 +246,118 @@
              (equal? (cadr ts) ":")
              (all-digits? (caddr ts))
              (= (string-length (caddr ts)) 2))))
+
+    ;; ---- unwrapping hard-wrapped text ----
+    ;;
+    ;; The old diary was written in Emacs with paragraphs filled at 70
+    ;; columns. Unwrapping joins the lines of a filled paragraph into
+    ;; one, so the text wraps at whatever width it is shown in. A line
+    ;; break counts as made by filling when the next line's first word
+    ;; would not have fitted on the line, or when a long line stops
+    ;; mid-sentence and the next goes on with a word (a paragraph
+    ;; edited after filling); anything else (short lines,
+    ;; list items, differently indented lines such as code, time and
+    ;; divider lines, lines already over the width) stays as written.
+
+    (define (indent-of line)
+      (let loop ((i 0))
+        (if (and (< i (string-length line))
+                 (memv (string-ref line i) '(#\space #\tab)))
+            (loop (+ i 1))
+            i)))
+
+    (define (list-marker-length line)
+      ;; "- ", "* ", "• ", "1. ", "12) " after the indent -> its length
+      (let* ((i (indent-of line))
+             (rest (substring line i (string-length line))))
+        (cond ((and (>= (string-length rest) 2)
+                    (memv (string-ref rest 0) '(#\- #\* #\•))
+                    (char=? (string-ref rest 1) #\space))
+               2)
+              (else (let loop ((j 0))
+                      (cond ((and (< j (string-length rest))
+                                  (char-numeric? (string-ref rest j)))
+                             (loop (+ j 1)))
+                            ((and (> j 0)
+                                  (< (+ j 1) (string-length rest))
+                                  (memv (string-ref rest j) '(#\. #\)))
+                                  (char=? (string-ref rest (+ j 1)) #\space))
+                             (+ j 2))
+                            (else #f)))))))
+
+    (define (continuation-indent line)
+      ;; where the next line of the same paragraph or list item starts
+      (+ (indent-of line) (or (list-marker-length line) 0)))
+
+    (define (first-word line)
+      (let* ((t (string-trim line))
+             (sp (string-index t char-set:whitespace)))
+        (if sp (substring t 0 sp) t)))
+
+    (define (last-word line)
+      (let* ((t (string-trim-right line))
+             (sp (string-index-right t char-set:whitespace)))
+        (if sp (substring t (+ sp 1) (string-length t)) t)))
+
+    (define (filled-break? a b joined width)
+      ;; a: the previous line as written, joined: what it is part of
+      ;; after the joins so far, b: the next line
+      (and (not (blank? a))
+           (not (blank? b))
+           ;; a few columns over still counts as filled (typed past
+           ;; the fill column); longer lines are URLs or code
+           (<= (string-length a) (+ width 4))
+           (not (list-marker-length b))
+           (not (stamp-line? a))
+           (not (stamp-line? b))
+           (not (string-every #\- (string-trim-both a)))
+           (not (string-every #\- (string-trim-both b)))
+           (= (indent-of b) (continuation-indent a))
+           ;; one contact per line ("name, phone, e-mail")
+           (not (string-index (last-word a) #\@))
+           (or (> (+ (string-length a) 1 (string-length (first-word b)))
+                  width)
+               ;; a paragraph edited after filling: a long line that
+               ;; stops mid-sentence, continued by a word
+               (let ((a* (string-trim-right joined)))
+                 (and (>= (string-length a*) 50)
+                      (not (memv (string-ref a* (- (string-length a*) 1))
+                                 '(#\. #\: #\! #\? #\;)))
+                      (char-alphabetic? (string-ref (string-trim b) 0)))))))
+
+    ;; the old diary's fill column (Emacs' default)
+    (define fill-column 70)
+
+    (define (unwrap-parsed parsed width)
+      "parse-diary-text's result with every entry unwrapped."
+      (map (lambda (p)
+             (if (eq? (car p) 'entries)
+                 (cons 'entries
+                       (map (lambda (e)
+                              (cons (car e) (unwrap-text (cdr e) width)))
+                            (cdr p)))
+                 p))
+           parsed))
+
+    (define (unwrap-text text width)
+      "text with the line breaks that filling at width made removed."
+      (let loop ((ls (split-lines (normalize-newlines text)))
+                 (cur #f)
+                 (prev #f)
+                 (acc '()))
+        (cond ((null? ls)
+               (string-join (reverse (if cur (cons cur acc) acc)) "\n"))
+              ((and cur (filled-break? prev (car ls) cur width))
+               (loop (cdr ls)
+                     (string-append (string-trim-right cur)
+                                    " "
+                                    (string-trim (car ls)))
+                     (car ls)
+                     acc))
+              (else (loop (cdr ls)
+                          (car ls)
+                          (car ls)
+                          (if cur (cons cur acc) acc))))))
 
     (define (stamp-text body stamp)
       "body with a new time line (\"HH:MM\") at the end, after a blank
@@ -302,7 +433,7 @@
                         (let loop ((i (- to 1))
                                    (acc '()))
                           (if (< i from)
-                              (string-join (trim-blank-line-list acc) "\n")
+                              (string-join (trim-entry-lines acc) "\n")
                               (loop (- i 1)
                                     (cons (vector-ref lines i) acc))))))
              (err! (lambda (m) (set! errors (cons m errors))))
@@ -437,25 +568,6 @@
                         (cons p (string-length (car ts)))
                         best))))))
 
-    (define (diary-snippet body terms width)
-      "About width characters of body around the first match of any
-       term (the start of body without one), on one line."
-      (let* ((flat (string-map (lambda (c)
-                                 (if (char=? c #\newline) #\space c))
-                               body))
-             (n (string-length flat))
-             (m (first-match flat terms 0))
-             (start (if m (max 0 (- (car m) (quotient width 3))) 0))
-             ;; begin at a word
-             (start (if (= start 0)
-                        0
-                        (let ((sp (string-index flat #\space start)))
-                          (if (and sp (< sp (+ start 20))) (+ sp 1) start))))
-             (end (min n (+ start width))))
-        (string-append (if (> start 0) "…" "")
-                       (substring flat start end)
-                       (if (< end n) "…" ""))))
-
     (define (highlight text terms)
       ;; text as a list of strings and (mark ...) nodes
       (let loop ((i 0) (acc '()))
@@ -480,15 +592,6 @@
     (define (query cfg sql . params)
       (with-db cfg
         (lambda (c) (pg-result->alist-list (apply pg-query c sql params)))))
-
-    (define (today-and-time cfg)
-      ;; The day and time at the database (like the tracker's "today").
-      (let
-          ((r (car (query cfg
-                          (string-append
-                           "SELECT current_date::text AS today, "
-                           "to_char(now(), 'HH24:MI') AS now")))))
-        (values (row-field r "today") (row-field r "now"))))
 
     (define (db-today cfg)
       (row-field (car (query cfg "SELECT current_date::text AS d")) "d"))
@@ -546,17 +649,6 @@
                          day
                          body))))))
 
-    (define (append-now! cfg text)
-      ;; Adds text to today's entry under the current time.
-      (let-values (((today now) (today-and-time cfg)))
-        (let ((e (entry-by-day cfg today)))
-          (save-entry! cfg today
-                       (string-append (stamp-text
-                                       (if e (row-field e "body") "")
-                                       now)
-                                      (trim-blank-lines text)))
-          today)))
-
     (define (delete-entry! cfg day)
       (with-db cfg
         (lambda (c)
@@ -576,6 +668,20 @@
                             "WHERE to_char(day, 'YYYY-MM') = $1 ORDER BY day DESC")
              ym))
 
+    (define (recent-entries cfg before limit)
+      ;; the latest days (before the given ISO day, if any), newest first
+      (if before
+          (query cfg
+                 (string-append "SELECT " entry-columns
+                                "FROM diary_entries WHERE day < $1::date "
+                                "ORDER BY day DESC LIMIT $2")
+                 before
+                 (number->string limit))
+          (query cfg
+                 (string-append "SELECT " entry-columns
+                                "FROM diary_entries ORDER BY day DESC LIMIT $1")
+                 (number->string limit))))
+
     (define (like-escape s)
       (string-fold (lambda (c acc)
                      (string-append acc
@@ -585,23 +691,42 @@
                    ""
                    s))
 
-    (define (search-entries cfg terms)
-      ;; Days whose text contains every term (case-insensitively), or
-      ;; whose date (DD.MM.YYYY) does: "12.2026" finds a month.
+    (define (search-where terms first)
+      ;; every term (case-insensitively) in the text or the DD.MM.YYYY
+      ;; date ("12.2026" finds a month); $first is the first term
+      (string-join (map (lambda (i)
+                          (string-append
+                           "(to_char(day, 'DD.MM.YYYY') || ' ' || body)"
+                           " ILIKE $"
+                           (number->string i)))
+                        (iota (length terms) first))
+                   " AND "))
+
+    (define (like-params terms)
+      (map (lambda (t) (string-append "%" (like-escape t) "%")) terms))
+
+    (define (search-entries cfg terms before limit)
+      ;; matching days (before the given ISO day, if any), newest first
       (apply query cfg
              (string-append "SELECT " entry-columns
                             "FROM diary_entries WHERE "
-                            (string-join
-                             (map (lambda (i)
-                                    (string-append
-                                     "(to_char(day, 'DD.MM.YYYY') || ' ' || body)"
-                                     " ILIKE $"
-                                     (number->string i)))
-                                  (iota (length terms) 1))
-                             " AND ")
-                            " ORDER BY day DESC LIMIT 300")
-             (map (lambda (t) (string-append "%" (like-escape t) "%"))
-                  terms)))
+                            (search-where terms 3)
+                            " AND ($1 = '' OR day < NULLIF($1, '')::date)"
+                            " ORDER BY day DESC LIMIT $2::int")
+             (or before "")
+             (number->string limit)
+             (like-params terms)))
+
+    (define (count-matches cfg terms)
+      (string->number (row-field (car (apply
+                                       query
+                                       cfg
+                                       (string-append
+                                        "SELECT count(*)::text AS n "
+                                        "FROM diary_entries WHERE "
+                                        (search-where terms 1))
+                                       (like-params terms)))
+                                 "n")))
 
     (define (all-entries cfg year)
       ;; -> list of (iso-day . body), sorted; year #f for all
@@ -697,22 +822,16 @@
       (html-response (render-page req auth
                                   `((title . ,title)
                                     (active . diary)
-                                    ,@(if (pair? opt)
-                                          `((body-class . ,(car opt)))
-                                          '()))
+                                    ;; diary-page: room for 80 columns
+                                    (body-class
+                                     .
+                                     ,(if (pair? opt)
+                                          (car opt)
+                                          "diary-page")))
                                   (html->string body))))
 
     (define (day-href day . suffix)
       (apply string-append "/diary/" day suffix))
-
-    (define (entry-row-sxml row terms)
-      `(li (a (@ (href ,(day-href (row-field row "day"))))
-              (span (@ (class "name")) ,(row-field row "label"))
-              (span (@ (class "preview"))
-                    ,@(highlight (diary-snippet (row-field row "body")
-                                                terms
-                                                200)
-                                 terms)))))
 
     (define (months-sxml months current)
       ;; one line per year: "2026  Jan 3 · Feb 5 · ..."
@@ -749,104 +868,171 @@
             ,(row-field row "mon")
             (span (@ (class "n")) ,(row-field row "n")))))
 
-    (define (render-index req auth cfg q month msg)
-      (let ((today (db-today cfg)))
-        (let* ((terms (search-terms q))
-               (months (month-index cfg))
-               (month-row (or (and month
-                                   (let loop ((ms months))
-                                     (cond
-                                      ((null? ms) #f)
-                                      ((equal? (row-field (car ms) "ym")
-                                               month)
-                                       (car ms))
-                                      (else (loop (cdr ms))))))
-                              (and (pair? months) (car months))))
-               (month (and month-row (row-field month-row "ym")))
-               (rows (cond ((pair? terms) (search-entries cfg terms))
-                           (month (entries-in-month cfg month))
-                           (else '())))
-               (body `((header (@ (class "list-head diary-head"))
-                               (form (@ (method "get")
-                                        (action "/diary")
-                                        (class "search"))
-                                     (input
-                                      (@ (type "search")
-                                         (name "q")
-                                         (placeholder "search")
-                                         (value ,(or q ""))))
-                                     (button (@ (type "submit")) "Search"))
-                               (form (@ (method "get")
-                                        (action "/diary/go")
-                                        (class "search"))
-                                     (input
-                                      (@ (type "date")
-                                         (name "day")
-                                         (aria-label "Go to day")
-                                         (value ,today)))
-                                     (button (@ (type "submit")) "Go"))
-                               (a (@ (class "btn") (href "/diary/today"))
-                                  "Write today"))
-                       ,@(if msg `((p (@ (class "hint")) ,msg)) '())
-                       (form (@ (method "post")
-                                (action "/diary/add")
-                                (class "diary-add"))
-                             (textarea (@
-                                        (name "text")
-                                        (rows "3")
-                                        (required #t)
-                                        (aria-label "Add to today")
-                                        (placeholder
-                                         ,(string-append
-                                           "A thought for today (" today
-                                           "), added under the current"
-                                           " time"))))
-                             (button (@ (type "submit")) "Add"))
-                       ,@(if (pair? months)
-                             `((section
-                                (@ (class "diary-browse"))
-                                ,(months-sxml months
-                                              (and (null? terms) month))))
-                             '())
-                       ,(cond ((pair? terms)
-                               `(h2 (@ (class "diary-sub"))
-                                    ,(number->string (length rows))
-                                    ,(if (= (length rows) 1) " day" " days")
-                                    " matching “"
-                                    ,q
-                                    "” "
-                                    (a (@ (href "/diary")) "clear")))
-                              (month-row
-                               `(h2 (@ (class "diary-sub"))
-                                    ,(row-field month-row "mon")
-                                    " "
-                                    ,(row-field month-row "y")
-                                    (span
-                                     (@ (class "count"))
-                                     ,(row-field month-row "n")
-                                     ,(if
-                                       (equal? (row-field month-row "n") "1")
-                                       " day"
-                                       " days"))))
-                              (else ""))
-                       ,(cond ((pair? rows)
-                               `(ul (@ (class "notes diary-list"))
-                                    ,@(map
-                                       (lambda (r) (entry-row-sxml r terms))
-                                       rows)))
-                              ((pair? terms)
-                               `(p (@ (class "empty")) "Nothing found."))
-                              (else `(p
-                                      (@ (class "empty"))
-                                      "No entries yet. Write one, or "
-                                      (a (@ (href "/diary/import")) "import")
-                                      " a text file.")))
-                       (p (@ (class "diary-io"))
-                          (a (@ (href "/diary/import")) "Import")
-                          " · "
-                          (a (@ (href "/diary/export")) "Export all")
-                          " as a text file"))))
-          (page req auth "Diary" body))))
+    (define recent-count 10)
+
+    (define (entry-article-sxml row . terms)
+      ;; one day in full, for reading back; search terms marked
+      (let ((day (row-field row "day"))
+            (terms (if (pair? terms) (car terms) '())))
+        `(article (@ (class "diary-entry"))
+                  (header (h2 (a (@ (href ,(day-href day)))
+                                 ,(row-field row "label")))
+                          (a (@ (class "edit") (href ,(day-href day "/edit")))
+                             "edit"))
+                  (pre (@ (class "note-body diary-body"))
+                       ,@(highlight (row-field row "body") terms)))))
+
+    (define (more-nav-sxml base newer? older-than)
+      ;; "← latest" back to the first page, "older →" to the next one
+      ;; (older-than: the last day shown, or #f when there is no more)
+      `(nav (@ (class "diary-more"))
+            ,(if newer? `(a (@ (href ,base)) "← latest") `(span))
+            ,(if older-than
+                 `(a (@ (href ,(string-append
+                                base
+                                (if (string-index base #\?) "&" "?")
+                                "before="
+                                older-than)))
+                     "older →")
+                 `(span))))
+
+    (define (tools-sxml today q months month open?)
+      ;; Search, the month overview, jump to a day, import/export:
+      ;; folded away unless asked for (or in use).
+      `(details (@ (class "diary-tools") (open ,open?))
+                (summary "Search & browse")
+                (div (@ (class "diary-tools-row"))
+                     (form (@ (method "get")
+                              (action "/diary")
+                              (class "search"))
+                           (input (@ (type "search")
+                                     (name "q")
+                                     (placeholder "search")
+                                     (aria-label "Search the diary")
+                                     (value ,(or q ""))))
+                           (button (@ (type "submit")) "Search"))
+                     (form (@ (method "get")
+                              (action "/diary/go")
+                              (class "search"))
+                           (input (@ (type "date")
+                                     (name "day")
+                                     (aria-label "Go to day")
+                                     (value ,today)))
+                           (button (@ (type "submit")) "Go")))
+                ,@(if (pair? months)
+                      `((section (@ (class "diary-browse"))
+                                 ,(months-sxml months month)))
+                      '())
+                (p (@ (class "diary-io"))
+                   (a (@ (href "/diary/import")) "Import")
+                   " · "
+                   (a (@ (href "/diary/export")) "Export all")
+                   " as a text file")))
+
+    (define search-page-size 20)
+
+    (define (paged rows size)
+      ;; rows fetched with one extra: -> (values shown last-day-or-#f)
+      (if (> (length rows) size)
+          (let ((shown (list-head rows size)))
+            (values shown (row-field (list-ref shown (- size 1)) "day")))
+          (values rows #f)))
+
+    (define (render-index req auth cfg q month before msg)
+      (let* ((today (db-today cfg))
+             (todays (entry-by-day cfg today))
+             (terms (search-terms q))
+             (months (month-index cfg))
+             (month-row (and month
+                             (null? terms)
+                             (let loop ((ms months))
+                               (cond ((null? ms) #f)
+                                     ((equal? (row-field (car ms) "ym") month)
+                                      (car ms))
+                                     (else (loop (cdr ms)))))))
+             (month (and month-row (row-field month-row "ym")))
+             (before (and (valid-iso-date? before) before))
+             (results (cond ((pair? terms)
+                             (let-values
+                                 (((rows older)
+                                   (paged
+                                    (search-entries cfg terms before
+                                                    (+ search-page-size 1))
+                                    search-page-size)))
+                               (let ((n (count-matches cfg terms)))
+                                 `((h2 (@ (class "diary-sub"))
+                                       ,(number->string n)
+                                       ,(if (= n 1) " day" " days")
+                                       " matching “"
+                                       ,q
+                                       "”"
+                                       (a (@ (href "/diary")) "clear"))
+                                   ,@(if
+                                      (pair? rows)
+                                      (map
+                                       (lambda (r)
+                                         (entry-article-sxml r terms))
+                                       rows)
+                                      `((p
+                                         (@ (class "empty"))
+                                         ,(if before
+                                              "No older matches."
+                                              "Nothing found."))))
+                                   ,(more-nav-sxml
+                                     (string-append "/diary?q="
+                                                    (percent-encode q))
+                                     (and before #t)
+                                     older)))))
+                            (month `((h2
+                                      (@ (class "diary-sub"))
+                                      ,(row-field month-row "mon")
+                                      " "
+                                      ,(row-field month-row "y")
+                                      (span
+                                       (@ (class "count"))
+                                       ,(row-field month-row "n")
+                                       ,(if
+                                         (equal? (row-field month-row "n")
+                                                 "1")
+                                         " day"
+                                         " days"))
+                                      (a (@ (href "/diary")) "latest"))
+                                     ,@(map entry-article-sxml
+                                            (entries-in-month cfg month))))
+                            (else (let-values
+                                      (((rows older)
+                                        (paged
+                                         (recent-entries cfg before
+                                                         (+ recent-count 1))
+                                         recent-count)))
+                                    (cond
+                                     ((pair? rows)
+                                      `(,@(map entry-article-sxml rows)
+                                        ,(more-nav-sxml "/diary"
+                                                        (and before #t)
+                                                        older)))
+                                     (before
+                                      `((p (@ (class "empty"))
+                                           "No older entries.")))
+                                     (else
+                                      `((p
+                                         (@ (class "empty"))
+                                         "Nothing written yet. Or "
+                                         (a (@ (href "/diary/import"))
+                                            "import")
+                                         " a text file."))))))))
+             (body `((div (@ (class "diary-write"))
+                          (a (@ (class "btn diary-write-btn")
+                                (href "/diary/today")
+                                (autofocus #t))
+                             ,(if todays "Continue today" "Write today"))
+                          (span (@ (class "diary-today"))
+                                ,(day-label cfg today)))
+                     ,@(if msg `((p (@ (class "hint")) ,msg)) '())
+                     ,(tools-sxml today q months month
+                                  (or (pair? terms) (and month #t)))
+                     ,@results)))
+        (page req auth "Diary" body)))
 
     (define (day-nav-sxml cfg day)
       (let-values (((prev next) (neighbour-days cfg day)))
@@ -878,7 +1064,7 @@
                               '())
                         (div (@ (class "actions"))
                              (a (@ (class "btn")
-                                   (href ,(day-href day "/edit")))
+                                   (href ,(day-href day "/edit?from=day")))
                                 ,(if e "Edit" "Write"))
                              ,@(if e
                                    `((form
@@ -898,25 +1084,33 @@
                      `(p (@ (class "empty"))
                          "Nothing written on this day."))))))
 
-    (define (render-edit req auth cfg day stamp?)
+    (define (back-href day from)
+      ;; Where the editor returns to: the day's page when it was opened
+      ;; from there, the start page otherwise.
+      (if (equal? from "day") (day-href day) "/diary"))
+
+    (define (render-edit req auth cfg day stamp? from)
       (let ((now (db-time cfg)))
         (let* ((e (entry-by-day cfg day))
                (text (if e (row-field e "body") ""))
                (text (if stamp? (stamp-text text now) text))
                (label (if e (row-field e "label") (day-label cfg day)))
-               (cancel (if e (day-href day) "/diary")))
+               (back (back-href day from)))
           (page req auth
                 (string-append "Edit " label)
                 `((form (@ (method "post")
                            (action ,(day-href day "/edit"))
                            (class "note-edit editor-form")
-                           (data-editor-saved ,(day-href day)))
+                           (data-editor-saved ,back))
+                        (input (@ (type "hidden")
+                                  (name "from")
+                                  (value ,(or from ""))))
                         (div (@ (class "editor-bar"))
                              (h1 ,label)
                              (span (@ (class "spacer")))
                              ,(keymap-select-sxml)
                              (button (@ (type "submit")) "Save")
-                             (a (@ (href ,cancel) (data-editor-cancel #t))
+                             (a (@ (href ,back) (data-editor-cancel #t))
                                 "Cancel"))
                         (textarea (@ (name "body")
                                      (aria-label "Entry")
@@ -973,6 +1167,14 @@
                                       "for dates without a year"))))
                     (label "Day for text before the first date (optional) "
                            (input (@ (type "date") (name "preamble"))))
+                    (label (@ (class "check"))
+                           (input (@ (type "checkbox")
+                                     (name "unwrap")
+                                     (value "1")))
+                           " Join lines wrapped at "
+                           ,(number->string fill-column)
+                           " columns (text filled in Emacs), so it wraps"
+                           " to the screen")
                     (button (@ (type "submit")) "Preview")))))
 
     (define (render-import-preview req auth cfg filename parsed)
@@ -1118,7 +1320,8 @@
                                       (string-trim-both
                                        (or (and p (part-string p)) "")))))
                            (year (string->number (field "year")))
-                           (preamble (field "preamble")))
+                           (preamble (field "preamble"))
+                           (unwrap? (equal? (field "unwrap") "1")))
                       (cond ((not file)
                              (render-import-form req auth "No file chosen."))
                             ((not text)
@@ -1130,13 +1333,18 @@
                                    cfg
                                    (let ((n (part-ref file 'filename)))
                                      (if (non-empty-string? n) n "the file"))
-                                   (parse-diary-text
-                                    text
-                                    (and (exact-integer? year)
-                                         (<= 1 year 9999)
-                                         year)
-                                    (and (valid-iso-date? preamble)
-                                         preamble))))))))))
+                                   (let
+                                       ((parsed
+                                         (parse-diary-text
+                                          text
+                                          (and (exact-integer? year)
+                                               (<= 1 year 9999)
+                                               year)
+                                          (and (valid-iso-date? preamble)
+                                               preamble))))
+                                     (if unwrap?
+                                         (unwrap-parsed parsed fill-column)
+                                         parsed))))))))))
 
     (define (handle-import-apply req auth cfg)
       (let* ((form (http-request-form req))
@@ -1157,7 +1365,7 @@
                                                     " "
                                                     word))
                                '()))))
-              (render-index req auth cfg #f #f
+              (render-index req auth cfg #f #f #f
                             (string-append
                              "Imported: "
                              (let
@@ -1210,14 +1418,8 @@
                   (render-index req auth cfg
                                 (query-param req "q")
                                 (query-param req "month")
+                                (query-param req "before")
                                 #f))))
-
-      (router-add! router "POST" "/diary/add"
-        (authed (lambda (req params)
-                  (let ((text (form-ref (http-request-form req) "text" "")))
-                    (if (non-empty-trimmed? text)
-                        (redirect (day-href (append-now! cfg text)))
-                        (redirect "/diary"))))))
 
       (router-add! router "GET" "/diary/today"
         (authed (lambda (req params)
@@ -1253,19 +1455,19 @@
                   (with-day params
                     (lambda (day)
                       (render-edit req auth cfg day
-                                   (equal? (query-param req "stamp")
-                                           "1")))))))
+                                   (equal? (query-param req "stamp") "1")
+                                   (query-param req "from")))))))
 
       (router-add! router "POST" "/diary/:day/edit"
         (authed (lambda (req params)
                   (with-day params
                     (lambda (day)
-                      (save-entry! cfg day
-                                   (strip-dangling-stamp
-                                    (form-ref (http-request-form req)
-                                              "body"
-                                              "")))
-                      (redirect (day-href day)))))))
+                      (let ((form (http-request-form req)))
+                        (save-entry! cfg day
+                                     (strip-dangling-stamp
+                                      (form-ref form "body" "")))
+                        (redirect (back-href day
+                                             (form-ref form "from" "")))))))))
 
       (router-add! router "POST" "/diary/:day/delete"
         (authed (lambda (req params)

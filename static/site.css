@@ -513,7 +513,41 @@ pre.note-body {
 
 /* ----- diary ----- */
 
-header.diary-head form.search input[type=date] {
+/* Start page: writing comes first, a big button focused on load. */
+div.diary-write {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    margin: 0.5rem 0 1.25rem;
+}
+a.btn.diary-write-btn {
+    font-size: 1.15rem;
+    padding: 0.7rem 1.6rem;
+}
+.diary-today { color: var(--fg-muted); }
+
+/* Search, months, import/export: folded away until asked for. */
+details.diary-tools {
+    margin: 0 0 1.5rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg-card);
+    padding: 0.4rem 0.75rem;
+}
+details.diary-tools summary {
+    cursor: pointer;
+    color: var(--fg-muted);
+    font-size: 0.95rem;
+}
+details.diary-tools[open] summary { margin-bottom: 0.75rem; }
+.diary-tools-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+    margin-bottom: 0.9rem;
+}
+details.diary-tools input[type=date] {
     font: inherit;
     padding: 0.4rem 0.6rem;
     border: 1px solid var(--border);
@@ -522,34 +556,34 @@ header.diary-head form.search input[type=date] {
     color: var(--fg);
 }
 
-/* Quick add: a thought for today, stamped with the time. */
-form.diary-add {
+/* The latest days, in full. */
+article.diary-entry { margin: 0 0 1.75rem; }
+article.diary-entry header {
     display: flex;
-    gap: 0.5rem;
-    align-items: flex-end;
-    margin-bottom: 1.25rem;
+    align-items: baseline;
+    gap: 0.75rem;
+    margin-bottom: 0.4rem;
 }
-form.diary-add textarea {
-    flex: 1 1 auto;
-    font: inherit;
-    padding: 0.45rem 0.6rem;
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    background: var(--bg-card);
-    color: var(--fg);
-    resize: vertical;
+article.diary-entry h2 { margin: 0; font-size: 1.1rem; }
+article.diary-entry h2 a { text-decoration: none; color: var(--accent); }
+article.diary-entry a.edit { font-size: 0.85rem; color: var(--fg-muted); }
+article.diary-entry pre.diary-body { margin: 0; }
+
+nav.diary-more {
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 2rem;
 }
 
 h2.diary-sub { font-size: 1rem; font-weight: 600; margin: 0 0 0.5rem; }
-h2.diary-sub a { font-weight: 400; font-size: 0.9rem; margin-left: 0.5rem; }
+h2.diary-sub a { font-weight: 400; font-size: 0.9rem; margin-left: 0.75rem; }
 h2.diary-sub .count { font-weight: 400; color: var(--fg-muted);
                       font-size: 0.9rem; margin-left: 0.6rem; }
 
-ul.diary-list .preview { -webkit-line-clamp: 3; }
-ul.diary-list mark { background: var(--accent); color: var(--accent-fg);
+pre.diary-body mark { background: var(--accent); color: var(--accent-fg);
                      border-radius: 2px; padding: 0 0.1em; }
 
-section.diary-browse { margin: 0 0 1.25rem; font-size: 0.95rem; }
+section.diary-browse { margin: 0 0 0.75rem; font-size: 0.95rem; }
 
 ul.diary-months {
     list-style: none;
@@ -580,7 +614,7 @@ ul.diary-months a.active .n { color: inherit; }
 ul.diary-months a.export { font-size: 0.85rem; color: var(--fg-muted);
                            text-decoration: underline; }
 
-p.diary-io { margin-top: 1.5rem; font-size: 0.9rem; color: var(--fg-muted); }
+p.diary-io { margin: 0 0 0.4rem; font-size: 0.9rem; color: var(--fg-muted); }
 
 /* Day view: previous / all / next, and prose rather than code. */
 nav.diary-nav {
@@ -591,7 +625,18 @@ nav.diary-nav {
     font-size: 0.9rem;
 }
 nav.diary-nav a[rel="next"] { justify-self: end; }
-pre.diary-body { font-family: inherit; font-size: 1rem; }
+/* Entries keep the look of the old diary written in a text editor:
+ * monospace, lines wrapping at 80 columns (the old entries are hard
+ * wrapped at about 78, new text wraps there too). The page is widened
+ * so that 80 columns fit. */
+body.diary-page main { max-width: 50rem; }
+pre.diary-body {
+    font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+    font-size: 0.95rem;
+    line-height: 1.45;
+    box-sizing: content-box;
+    max-width: 80ch;
+}
 
 /* Import */
 form.diary-import fieldset {
@@ -603,6 +648,7 @@ form.diary-import fieldset {
     margin: 0 0 1rem;
 }
 form.diary-import label { color: var(--fg); }
+form.diary-import label.check { display: block; }
 form.feed-new.diary-import { grid-template-columns: 1fr; max-width: 32rem; }
 ul.diary-problems li { color: var(--danger); }
 ul.diary-notes { color: var(--fg-muted); }
@@ -611,7 +657,6 @@ ul.diary-notes { color: var(--fg-muted); }
 
 @media (max-width: 32rem) {
     nav.top { gap: 0.5rem; }
-    form.diary-add { flex-direction: column; align-items: stretch; }
     ul.notes li a {
         grid-template-columns: 1fr;
     }

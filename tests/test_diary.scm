@@ -49,16 +49,6 @@
   (test-equal '("foo" "bar") (search-terms "  foo  bar "))
   (test-equal '() (search-terms #f)))
 
-(test-group "snippet"
-  (test-equal "short text" (diary-snippet "short\ntext" '() 50))
-  (test-equal "abcdefghij…" (diary-snippet "abcdefghijklmnop" '() 10))
-  (let ((s (diary-snippet (string-append (make-string 100 #\x)
-                                         " the needle is here "
-                                         (make-string 100 #\y))
-                          '("NEEDLE") 60)))
-    (test-assert (string? s))
-    (test-assert (char=? (string-ref s 0) #\…))))
-
 (test-group "parse: regular file"
   (let ((r (parse-diary-text
             "01.12.2026\n\nFirst day.\nSecond line.\n\n02.12.2026\n\nNext day.\n")))
@@ -106,12 +96,85 @@
     (test-equal "Termin am\n3.12.\nbestätigt.\n\nAbsatz."
                 (cdar (entries r)))))
 
+(test-group "parse: divider lines between entries are dropped"
+  (let ((r (parse-diary-text
+            (string-append "Vorwort.\n\n----\n\n01.12.2026\n\nMorgen.\n\n---\n\n"
+                           "Abend.\n\n---\n\n02.12.2026\n\nMail:\n\n--\nHallo\n--\n\n"
+                           "-----\n")
+            #f "2026-11-30")))
+    (test-equal '() (errors r))
+    (test-equal '(("2026-11-30" . "Vorwort.")
+                  ("2026-12-01" . "Morgen.\n\n---\n\nAbend.")
+                  ("2026-12-02" . "Mail:\n\n--\nHallo\n--"))
+                (entries r))))
+
 (test-group "parse: repeated day is joined, empty day dropped"
   (let ((r (parse-diary-text
             "01.12.2026\n\nEins.\n\n02.12.2026\n\n01.12.2026\n\nZwei.\n")))
     (test-equal '(("2026-12-01" . "Eins.\n\nZwei.")) (entries r))
     ;; "comes after 02.12.2026" and "were joined"
     (test-equal 2 (length (notes r)))))
+
+(test-group "unwrap"
+  (define filled
+    (string-append
+     "Das ist ein Absatz, der in Emacs bei siebzig Spalten umbrochen\n"
+     "wurde und darum mehrere Zeilen hat, obwohl es eigentlich nur ein\n"
+     "Absatz ist.\n"
+     "\n"
+     "Liste:\n"
+     "- erster Punkt, der so lang ist, dass er auf die nächste Zeile\n"
+     "  umbricht und dort eingerückt weitergeht\n"
+     "- zweiter Punkt\n"
+     "\n"
+     "Beste Grüsse\n"
+     "Damian\n"
+     "\n"
+     "    (define (f x)\n"
+     "      (* x x))\n"
+     "\n"
+     "Ein langer Satz, der nach dem Füllen noch bearbeitet wurde\n"
+     "und deshalb kürzer endet.\n"
+     "\n"
+     "Kontakt: Hans Muster, 061 123 45 67, hans.muster@example.ch\n"
+     "Erika Musterfrau, 061 765 43 21, erika.musterfrau@example.ch\n"
+     "Fritz Muster, 061 111 22 33\n"
+     "\n"
+     "14:32\n"
+     "Nachtrag."))
+  (define want
+    (string-append
+     "Das ist ein Absatz, der in Emacs bei siebzig Spalten umbrochen "
+     "wurde und darum mehrere Zeilen hat, obwohl es eigentlich nur ein "
+     "Absatz ist.\n"
+     "\n"
+     "Liste:\n"
+     "- erster Punkt, der so lang ist, dass er auf die nächste Zeile "
+     "umbricht und dort eingerückt weitergeht\n"
+     "- zweiter Punkt\n"
+     "\n"
+     "Beste Grüsse\n"
+     "Damian\n"
+     "\n"
+     "    (define (f x)\n"
+     "      (* x x))\n"
+     "\n"
+     "Ein langer Satz, der nach dem Füllen noch bearbeitet wurde "
+     "und deshalb kürzer endet.\n"
+     "\n"
+     "Kontakt: Hans Muster, 061 123 45 67, hans.muster@example.ch\n"
+     "Erika Musterfrau, 061 765 43 21, erika.musterfrau@example.ch\n"
+     "Fritz Muster, 061 111 22 33\n"
+     "\n"
+     "14:32\n"
+     "Nachtrag."))
+  (test-equal want (unwrap-text filled 70))
+  ;; unwrapping twice changes nothing more
+  (test-equal want (unwrap-text want 70))
+  (let ((r (unwrap-parsed (parse-diary-text
+                           (string-append "01.12.2026\n\n" filled "\n"))
+                          70)))
+    (test-equal want (cdar (cdr (assq 'entries r))))))
 
 (test-group "format and round trip"
   (let* ((es '(("2026-12-01" . "First.\n\nSecond paragraph.")
