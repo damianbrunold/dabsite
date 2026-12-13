@@ -544,7 +544,7 @@
              (td (@ (class "closes")) ,(row-field p "closes_at_str"))
              (td (@ (class "poll-status-cell"))
                  (span (@ (class ,(if closed? "badge closed" "badge open")))
-                       ,(if closed? "beendet" "offen")))
+                       ,(if closed? "Beendet" "Offen")))
              (td (@ (class "created")) ,(row-field p "created"))
              (td (@ (class "acts"))
                  ,(cond (manual? `(form
@@ -554,22 +554,24 @@
                                                        "/reopen"))
                                       (class "inline"))
                                    (button (@ (class "linkish"))
-                                           "wieder öffnen")))
+                                           "Wieder öffnen")))
                         (else `(form (@
                                       (method "post")
                                       (action
                                        ,(string-append "/polls/" slug
                                                        "/close"))
-                                      (class "inline"))
+                                      (class "inline")
+                                      (data-confirm
+                                       "Umfrage schliessen? Danach kann niemand mehr abstimmen."))
                                      (button (@ (class "linkish"))
-                                             "schliessen"))))
+                                             "Schliessen"))))
                  " "
                  (form (@ (method "post")
                           (action ,(string-append "/polls/" slug "/delete"))
                           (class "inline")
                           (data-confirm
                            "Diese Umfrage und alle Antworten löschen?"))
-                       (button (@ (class "linkish danger")) "löschen"))))))
+                       (button (@ (class "linkish danger")) "Löschen"))))))
 
     (define (render-admin-list req auth cfg)
       (let* ((polls (alist-rows cfg
@@ -585,36 +587,36 @@
                                                "       (SELECT count(*) FROM poll_options po "
                                                "          WHERE po.poll_id = p.id)::text AS n_options "
                                                "FROM polls p ORDER BY created_at DESC")))
-             (body `((header (@ (class "feeds-head"))
+             (body `((header (@ (class "page-head"))
                              (a (@ (class "btn") (href "/polls/new"))
                                 "Neue Umfrage"))
                      ,(cond ((null? polls)
                              `(p (@ (class "empty")) "Noch keine Umfragen."))
                             (else `(table
                                     (@ (class
-                                        "feed-table mobile-cards polls-list"))
+                                        "data mobile-cards polls-list"))
                                     (thead
                                      (tr (th "Kürzel")
                                          (th "Titel")
                                          (th "Optionen")
                                          (th "Antworten")
-                                         (th "endet am")
+                                         (th "Endet am")
                                          (th "Status")
-                                         (th "erstellt")
+                                         (th "Erstellt")
                                          (th)))
                                     (tbody
                                      ,@(map admin-poll-row-sxml polls))))))))
         (html-response (render-page req auth
                                     '((title . "Umfragen")
                                       (active . polls)
-                                      (body-class . "feeds-page"))
+                                      (body-class . "wide polls-page"))
                                     (html->string body)))))
 
     (define (render-admin-new req auth cfg . opt)
       (let* ((msg (and (pair? opt) (car opt)))
-             (body `((header (@ (class "feeds-head"))
+             (body `((header (@ (class "page-head"))
                              (h1 "Neue Umfrage")
-                             (a (@ (href "/polls")) ,(raw "← zurück")))
+                             (a (@ (class "back") (href "/polls")) "← Umfragen"))
                      ,@(if msg `((p (@ (class "error")) ,msg)) '())
                      (form (@ (method "post")
                               (action "/polls")
@@ -661,7 +663,7 @@
         (html-response (render-page req auth
                                     '((title . "Neue Umfrage")
                                       (active . polls)
-                                      (body-class . "feeds-page editor"))
+                                      (body-class . "editor polls-page"))
                                     (html->string body)))))
 
     ;; ============================================================
@@ -743,7 +745,7 @@
                                            (list
                                             (cons
                                              "Location"
-                                             (string-append "/poll/" slug)))
+                                             (flash-url (string-append "/poll/" slug) "created")))
                                            ""))))))))))
 
       (router-add! router "POST" "/polls/:slug/delete"
@@ -754,7 +756,7 @@
                             (delete-poll! cfg slug))
                           (make-http-response
                            302
-                           (list (cons "Location" "/polls"))
+                           (list (cons "Location" (flash-url "/polls" "deleted")))
                            "")))))
 
       (router-add! router "POST" "/polls/:slug/close"
@@ -765,7 +767,7 @@
                             (close-poll! cfg slug))
                           (make-http-response
                            302
-                           (list (cons "Location" "/polls"))
+                           (list (cons "Location" (flash-url "/polls" "closed")))
                            "")))))
 
       (router-add! router "POST" "/polls/:slug/reopen"
@@ -776,7 +778,7 @@
                             (reopen-poll! cfg slug))
                           (make-http-response
                            302
-                           (list (cons "Location" "/polls"))
+                           (list (cons "Location" (flash-url "/polls" "reopened")))
                            "")))))
 
       ;; --- Public ---
@@ -838,8 +840,8 @@
                                                 (list
                                                  (cons
                                                   "Location"
-                                                  (string-append "/poll/"
-                                                                 slug)))))
+                                                  (flash-url (string-append "/poll/"
+                                                                 slug) "voted")))))
                                             (cond
                                              (set-cookie?
                                               (make-http-response

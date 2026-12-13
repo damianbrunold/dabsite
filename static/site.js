@@ -15,6 +15,98 @@
     }, true);
 })();
 
+// "Back" links (a[data-history-back], e.g. on error pages) go back in
+// the history when there is one, so a form keeps what was typed; their
+// href is the fallback.
+(function () {
+    document.addEventListener('click', function (ev) {
+        var a = ev.target.closest && ev.target.closest('a[data-history-back]');
+        if (!a || history.length < 2) return;
+        ev.preventDefault();
+        history.back();
+    });
+})();
+
+// Live pages (<main data-live>): their POST forms are sent in the
+// background; the response (the page the action redirects to) replaces
+// <main>, so ticking off a grocery item neither reloads nor jumps. A
+// redirect to another page is followed normally; any failure falls back
+// to a plain submit. Other scripts re-bind the new <main> through
+// window.dabsite.onSwap(fn).
+window.dabsite = (function () {
+    var hooks = [];
+    function onSwap(fn) { hooks.push(fn); }
+    document.addEventListener('submit', function (ev) {
+        var form = ev.target;
+        if (ev.defaultPrevented || !form || form.tagName !== 'FORM') return;
+        if ((form.getAttribute('method') || '').toLowerCase() !== 'post') return;
+        var main = document.querySelector('main[data-live]');
+        if (!main || !main.contains(form)) return;
+        ev.preventDefault();
+        var focused = document.activeElement;
+        var focusName = focused && focused.form === form && focused.name &&
+            focused.tagName !== 'BUTTON' ? focused.name : null;
+        var focusForm = form.getAttribute('action');
+        form.classList.add('busy');
+        fetch(form.action, {
+            method: 'POST',
+            credentials: 'same-origin',
+            body: new URLSearchParams(new FormData(form))
+        }).then(function (r) {
+            var u = new URL(r.url, location.href);
+            if (!r.ok || u.pathname !== location.pathname) {
+                // elsewhere (a new list, the list overview, the login)
+                location.href = r.ok ? u.pathname + u.search : form.action;
+                return null;
+            }
+            return r.text();
+        }).then(function (html) {
+            if (html === null) return;
+            var doc = new DOMParser().parseFromString(html, 'text/html');
+            var fresh = doc.querySelector('main');
+            if (!fresh) throw new Error('no main');
+            var cur = document.querySelector('main');
+            cur.replaceWith(fresh);
+            hooks.forEach(function (fn) { fn(fresh); });
+            // keep the keyboard where it was: the same field, or the
+            // same form's button (if that form is still there)
+            var f = focusForm &&
+                fresh.querySelector('form[action="' + CSS.escape(focusForm) + '"]');
+            var el = f && (focusName ? f.elements[focusName]
+                           : f.querySelector('button'));
+            if (el && el.focus && focused && focused !== document.body)
+                el.focus({ preventScroll: true });
+        }).catch(function () {
+            form.classList.remove('busy');
+            form.submit();
+        });
+    });
+    return { onSwap: onSwap };
+})();
+
+// Flash message (p.flash, from ?ok=<key> after an action): drop the
+// parameter from the address bar so a reload does not repeat it, and
+// let the message fade after a few seconds.
+(function () {
+    try {
+        var u = new URL(window.location.href);
+        if (u.searchParams.has('ok')) {
+            u.searchParams.delete('ok');
+            history.replaceState(history.state, '', u.pathname + u.search + u.hash);
+        }
+    } catch (e) { /* ignore */ }
+    function fade(root) {
+        var flash = root.querySelector('p.flash');
+        if (!flash) return;
+        setTimeout(function () {
+            flash.classList.add('fading');
+            setTimeout(function () { flash.remove(); }, 400);
+        }, 4000);
+    }
+    fade(document);
+    window.dabsite.onSwap(fade);
+})();
+
 // Theme toggle: cycles the user's explicit preference between "light" and
 // "dark", persisted in localStorage. Initial state, before any click, comes
 // from the OS via the prefers-color-scheme media query (handled in CSS); we
@@ -122,6 +214,17 @@
         });
     }
     document.querySelectorAll('li.feed-entry form.mark').forEach(bind);
+
+    // Pin / unpin / mark unread reload the page: come back to the same
+    // view (category, search, archive) rather than the default one.
+    document.querySelectorAll('li.feed-entry form').forEach(function (form) {
+        if (form.querySelector('input[name="return"]')) return;
+        var r = document.createElement('input');
+        r.type = 'hidden';
+        r.name = 'return';
+        r.value = location.pathname + location.search;
+        form.appendChild(r);
+    });
 
     // Clicking the entry link opens the article in a new tab; treat that as
     // having read it. Mark the entry read and remove it in place, same as
@@ -415,25 +518,6 @@
     });
 })();
 
-// Grocery list page: preserve scroll position across the
-// submit-redirect-reload cycle so adding an item doesn't bounce the
-// viewport to the top. Scoped to the per-list shopping view.
-(function () {
-    if (!document.querySelector('ul.grocery-shopping[data-list-id]')) return;
-    var key = 'grocery-scroll:' + location.pathname;
-    try {
-        var saved = sessionStorage.getItem(key);
-        if (saved !== null) {
-            sessionStorage.removeItem(key);
-            window.scrollTo(0, parseInt(saved, 10) || 0);
-        }
-    } catch (e) { /* private mode, ignore */ }
-    document.addEventListener('submit', function () {
-        try { sessionStorage.setItem(key, String(window.scrollY)); }
-        catch (e) { /* ignore */ }
-    }, true);
-})();
-
 // Grocery drag-to-reorder using Pointer Events (mouse + touch). Used
 // by both the shop-order admin page and the per-list shopping view.
 // The drag handle is the leading ⠿ button; tapping elsewhere on the
@@ -492,16 +576,20 @@
         list.querySelectorAll('.drag-handle').forEach(bind);
     }
 
-    var shopList = document.querySelector('ul.grocery-order[data-shop-id]');
-    if (shopList) {
-        setup(shopList, 'data-item-id',
-              '/grocery/shops/' + shopList.getAttribute('data-shop-id') + '/reorder');
+    function init(root) {
+        var shopList = root.querySelector('ul.grocery-order[data-shop-id]');
+        if (shopList) {
+            setup(shopList, 'data-item-id',
+                  '/grocery/shops/' + shopList.getAttribute('data-shop-id') + '/reorder');
+        }
+        var listList = root.querySelector('ul.grocery-shopping[data-list-id]');
+        if (listList) {
+            setup(listList, 'data-entry-id',
+                  '/grocery/lists/' + listList.getAttribute('data-list-id') + '/reorder');
+        }
     }
-    var listList = document.querySelector('ul.grocery-shopping[data-list-id]');
-    if (listList) {
-        setup(listList, 'data-entry-id',
-              '/grocery/lists/' + listList.getAttribute('data-list-id') + '/reorder');
-    }
+    init(document);
+    window.dabsite.onSwap(init);
 })();
 
 // ===========================================================

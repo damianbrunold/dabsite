@@ -873,13 +873,13 @@
               (cons `(li (span (@ (class "year")) ,year)
                          ,@(reverse cur)
                          " "
-                         (a (@ (class "exportieren")
+                         (a (@ (class "export")
                                (href ,(string-append "/diary/export?year="
                                                      year))
                                (title ,(string-append
                                         "Als Textdatei herunterladen: " year
                                         " als Textdatei")))
-                            "exportieren"))
+                            "Exportieren"))
                     acc)
               acc))
         (cond ((null? ms)
@@ -911,8 +911,8 @@
                   (header (h2 (a (@ (href ,(day-href day)))
                                  ,(row-field row "label")))
                           (a (@ (class "edit") (href ,(day-href day "/edit")))
-                             "bearbeiten"))
-                  (pre (@ (class "note-body diary-body"))
+                             "Bearbeiten"))
+                  (pre (@ (class "text-body diary-body"))
                        ,@(highlight (row-field row "body") terms)))))
 
     (define (more-nav-sxml base newer? older-than)
@@ -999,7 +999,7 @@
                                        " mit «"
                                        ,q
                                        "»"
-                                       (a (@ (href "/diary")) "zurücksetzen"))
+                                       (a (@ (href "/diary")) "Zurücksetzen"))
                                    ,@(if
                                       (pair? rows)
                                       (map
@@ -1029,7 +1029,7 @@
                                                  "1")
                                          " Tag"
                                          " Tage"))
-                                      (a (@ (href "/diary")) "neueste"))
+                                      (a (@ (href "/diary")) "Neueste"))
                                      ,@(map entry-article-sxml
                                             (entries-in-month cfg month))))
                             (else (let-values
@@ -1081,7 +1081,7 @@
                        "← "
                        ,(row-field prev "label"))
                    `(span))
-              (a (@ (href "/diary")) "alle Tage")
+              (a (@ (href "/diary")) "Alle Tage")
               ,(if next
                    `(a (@ (href ,(day-href (row-field next "day")))
                           (rel "next"))
@@ -1093,7 +1093,7 @@
       (let ((e (entry-by-day cfg day)))
         (page req auth
               (if e (row-field e "label") (day-label cfg day))
-              `((header (@ (class "note-head"))
+              `((header (@ (class "page-head detail-head"))
                         (h1 ,(if e (row-field e "label") (day-label cfg day)))
                         ,@(if e
                               `((div (@ (class "meta"))
@@ -1116,11 +1116,11 @@
                                        (data-confirm
                                         "Den Eintrag dieses Tages löschen?"))
                                       (button (@ (class "linkish danger"))
-                                              "löschen")))
+                                              "Löschen")))
                                    '())))
                 ,(day-nav-sxml cfg day)
                 ,(if e
-                     `(pre (@ (class "note-body diary-body"))
+                     `(pre (@ (class "text-body diary-body"))
                            ,(row-field e "body"))
                      `(p (@ (class "empty"))
                          "An diesem Tag nichts geschrieben."))))))
@@ -1171,9 +1171,9 @@
 
     (define (render-import-form req auth err)
       (page req auth "Tagebuch importieren"
-            `((header (@ (class "feeds-head"))
+            `((header (@ (class "page-head"))
                       (h1 "Importieren")
-                      (a (@ (href "/diary")) "← zurück"))
+                      (a (@ (class "back") (href "/diary")) "← Tagebuch"))
               ,@(if err `((p (@ (class "error")) ,err)) '())
               (p "Eine Textdatei mit einem Eintrag pro Tag, im Format des "
                  (a (@ (href "/diary/export")) "Exports")
@@ -1192,7 +1192,7 @@
               (form (@ (method "post")
                        (action "/diary/import")
                        (enctype "multipart/form-data")
-                       (class "feed-new diary-import"))
+                       (class "panel diary-import"))
                     (label "Textdatei (UTF-8) "
                            (input (@ (type "file")
                                      (name "file")
@@ -1225,7 +1225,7 @@
                            '()))
              (dotted (lambda (iso) (ymd->dotted (iso->ymd iso)))))
         (page req auth "Tagebuch importieren"
-              `((header (@ (class "feeds-head"))
+              `((header (@ (class "page-head"))
                         (h1 "Vorschau des Imports")
                         (a (@ (href "/diary/import"))
                            "← andere Datei wählen"))
@@ -1508,12 +1508,12 @@
                         (save-entry! cfg day
                                      (strip-dangling-stamp
                                       (form-ref form "body" "")))
-                        (redirect (back-href day
-                                             (form-ref form "from" "")))))))))
+                        (redirect (flash-url (back-href day
+                                             (form-ref form "from" "")) "saved"))))))))
 
       (router-add! router "POST" "/diary/:day/delete"
         (authed (lambda (req params)
                   (with-day params
                     (lambda (day)
                       (delete-entry! cfg day)
-                      (redirect "/diary")))))))))
+                      (redirect (flash-url "/diary" "deleted"))))))))))

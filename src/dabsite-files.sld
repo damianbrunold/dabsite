@@ -270,9 +270,12 @@
       (cond ((< bytes 1024) (string-append (number->string bytes) " B"))
             ((< bytes (* 1024 1024))
              (string-append (number->string (quotient bytes 1024)) " KB"))
-            (else (let* ((mb (/ bytes 1024.0 1024.0))
-                         (rounded (/ (round (* mb 10)) 10)))
-                    (string-append (number->string (inexact rounded))
+            ;; one decimal, German style: "1,5 MB"
+            (else (let* ((tenths (exact (round (/ (* bytes 10)
+                                                   (* 1024 1024))))))
+                    (string-append (number->string (quotient tenths 10))
+                                   ","
+                                   (number->string (remainder tenths 10))
                                    " MB")))))
 
     ;; ---- views ----
@@ -281,7 +284,7 @@
       `(form (@ (method "post")
                 (action "/files")
                 (enctype "multipart/form-data")
-                (class "feed-new files-add"))
+                (class "panel files-add"))
              (h2 "Hochladen")
              ,@(if err `((p (@ (class "error")) ,err)) '())
              (label (@ (class "files-pick"))
@@ -304,7 +307,7 @@
              (button (@ (type "submit")) "Hochladen")))
 
     (define (filter-form-sxml q vis)
-      `(form (@ (method "get") (action "/files") (class "feed-filters"))
+      `(form (@ (method "get") (action "/files") (class "toolbar"))
              (input (@ (type "search")
                        (name "q")
                        (placeholder "Name und Notiz suchen")
@@ -317,7 +320,7 @@
                      (option (@ (value "private")
                                 (selected ,(equal? vis "private")))
                              "privat"))
-             (button (@ (type "submit")) "Anwenden")))
+             (button (@ (type "submit")) "Übernehmen")))
 
     (define (file-row-sxml f)
       (let* ((id (row-field f "id"))
@@ -370,8 +373,8 @@
                                 (class "inline"))
                              (button (@ (class "linkish"))
                                      ,(if public?
-                                          "privat machen"
-                                          "öffentlich machen")))
+                                          "Privat machen"
+                                          "Öffentlich machen")))
                        " "
                        (form (@ (method "post")
                                 (action
@@ -379,7 +382,7 @@
                                 (class "inline")
                                 (data-confirm "Diese Datei löschen?"))
                              (button (@ (class "linkish danger"))
-                                     "löschen")))))))
+                                     "Löschen")))))))
 
     (define (files-list-sxml files)
       (cond ((null? files) `(p (@ (class "empty")) "Noch keine Dateien."))
@@ -398,13 +401,20 @@
 
     (define (render-main req auth cfg q vis err)
       (let* ((files (list-files cfg q vis))
-             (body `(,(filter-form-sxml q vis)
-                     ,(upload-form-sxml err)
+             (body `((header (@ (class "page-head only-toggles"))
+                             ,(toggle-label-sxml "filters" "files-filters"
+                                                 "Filter ein-/ausblenden")
+                             ,(toggle-label-sxml "add" "files-add"
+                                                 "Hochladen ein-/ausblenden"))
+                     ,@(toggle-panel-sxml "filters" "files-filters"
+                                          (filter-form-sxml q vis))
+                     ,@(toggle-panel-sxml "add" "files-add"
+                                          (upload-form-sxml err))
                      ,(files-list-sxml files))))
         (html-response (render-page req auth
                                     '((title . "Dateien")
                                       (active . files)
-                                      (body-class . "feeds-page"))
+                                      (body-class . "wide files-page"))
                                     (html->string body)))))
 
     ;; ---- request helpers ----
@@ -451,7 +461,7 @@
                                    " B, "
                                    vis
                                    ")"))
-          (make-http-response 302 (list (cons "Location" "/files")) ""))))
+          (make-http-response 302 (list (cons "Location" (flash-url "/files" "uploaded"))) ""))))
 
     (define
         (do-upload-parsed cfg files-dir file-part name-override note public?)
@@ -477,7 +487,7 @@
              ;; anything non-textual.
              (body-bv (or (http-request-body-bytes req) (bytevector))))
         (cond ((not boundary)
-               (render-error 400 "multipart/form-data erwartet."))
+               (render-error 400 "Die Datei kam nicht richtig an. Bitte noch einmal versuchen."))
               ((> (bytevector-length body-bv) max-upload-bytes)
                (render-error 413 "Datei zu gross (höchstens 25 MB)."))
               (else (let* ((parts (parse-multipart-bytes body-bv boundary))
@@ -558,7 +568,7 @@
                                       (delete-file path)))))))
                           (make-http-response
                            302
-                           (list (cons "Location" "/files"))
+                           (list (cons "Location" (flash-url "/files" "deleted")))
                            "")))))
 
       ;; ----- toggle visibility -----
@@ -571,7 +581,7 @@
                               (toggle-file-visibility! cfg id)))
                           (make-http-response
                            302
-                           (list (cons "Location" "/files"))
+                           (list (cons "Location" (flash-url "/files" "saved")))
                            "")))))
 
       ;; ----- public hosting: /f/<name> -----

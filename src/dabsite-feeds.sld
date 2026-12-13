@@ -887,13 +887,20 @@
                                   (@ (type "submit")
                                      (title
                                       ,(if read?
-                                           "als ungelesen markieren"
-                                           "als gelesen markieren")))
+                                           "Als ungelesen markieren"
+                                           "Als gelesen markieren"))
+                                     (aria-label
+                                      ,(if read?
+                                           "Als ungelesen markieren"
+                                           "Als gelesen markieren")))
                                   ,(if read? "↩" "✓")))))
              (form (@ (method "post")
                       (action ,(string-append "/feeds/entry/" id "/"
                                               (if pinned? "unpin" "pin")))
-                      (class "pin"))
+                      (class "pin")
+                      (data-confirm ,(if manual?
+                                         "Diesen Eintrag entfernen?"
+                                         #f)))
                    ,(let ((rt (cond ((null? maybe-return-to) "")
                                     (else (or (car maybe-return-to) "")))))
                       (if (string=? rt "")
@@ -902,9 +909,12 @@
                                      (name "return")
                                      (value ,rt)))))
                    (button (@ (type "submit")
-                              (title ,(cond (manual? "entfernen")
-                                            (pinned? "nicht mehr merken")
-                                            (else "merken"))))
+                              (title ,(cond (manual? "Entfernen")
+                                            (pinned? "Nicht mehr merken")
+                                            (else "Merken")))
+                              (aria-label ,(cond (manual? "Entfernen")
+                                                 (pinned? "Nicht mehr merken")
+                                                 (else "Merken"))))
                            ,(if pinned? "📌" "☆")))
              (a (@ (class "entry-link")
                    (href ,link)
@@ -983,7 +993,10 @@
                   (header (h2 ,cat)
                           (form (@ (method "post")
                                    (action "/feeds/mark-all-read")
-                                   (class "inline"))
+                                   (class "inline")
+                                   (data-confirm
+                                    ,(string-append "Alle Einträge in «" cat
+                                                    "» als gelesen markieren?")))
                                 (input (@ (type "hidden")
                                           (name "cat")
                                           (value ,cat)))
@@ -992,7 +1005,7 @@
                                     (class "linkish")
                                     (title
                                      "alle in dieser Kategorie als gelesen markieren"))
-                                 "alle als gelesen markieren")))
+                                 "Alle als gelesen markieren")))
                   (ul (@ (class "feed-entries"))
                       ,@(map feed-entry-sxml es)))))
 
@@ -1028,7 +1041,7 @@
                           by-cat))
              (grouped (sort-grouped-by-cats by-cat cats))
              (unread (count-unread cfg))
-             (body `((header (@ (class "feeds-head"))
+             (body `((header (@ (class "page-head"))
                              (h1 ,(if show-all? "Archiv" "Ungelesen"))
                              ;; Cog: on narrow viewports it toggles the
                              ;; filters-wrap visibility via a pure-CSS pattern.
@@ -1049,7 +1062,7 @@
                           ;; show-archive + admin link.
                           (form (@ (method "get")
                                    (action "/feeds")
-                                   (class "feed-filters"))
+                                   (class "toolbar feed-filters"))
                                 (input (@ (type "search")
                                           (name "q")
                                           (placeholder "Archiv durchsuchen")
@@ -1070,10 +1083,10 @@
                                            (checked ,show-all?)))
                                        "Archiv anzeigen")
                                 (button (@ (type "submit")) "Übernehmen")
-                                (a (@ (class "admin-link")
+                                (a (@ (class "sublink")
                                       (href "/feeds/pinned"))
-                                   "gemerkt")
-                                (a (@ (class "admin-link")
+                                   "Gemerkt")
+                                (a (@ (class "sublink")
                                       (href "/feeds/admin"))
                                    "Verwaltung"))
                           ;; Mark older-than form. Carries the active category
@@ -1089,7 +1102,7 @@
                                           (value ,category)))
                                      "")
                                 (label
-                                 "als gelesen markieren, wenn älter als "
+                                 "Als gelesen markieren, wenn älter als "
                                  (input
                                   (@ (type "number")
                                      (name "days")
@@ -1098,7 +1111,7 @@
                                      (inputmode "numeric")))
                                  " Tage")
                                 (button (@ (type "submit") (class "linkish"))
-                                        "los")))
+                                        "Markieren")))
                      ,(cond ((null? grouped)
                              `(p (@ (class "empty"))
                                  "Nichts zu lesen."
@@ -1122,8 +1135,8 @@
                                       'body-class
                                       (cond
                                        (category
-                                        "feeds-page feeds-page-single")
-                                       (else "feeds-page"))))
+                                        "wide feeds-page feeds-page-single")
+                                       (else "wide feeds-page"))))
                                     (html->string body)))))
 
     ;; --- pinned view ---------------------------------------------------
@@ -1213,7 +1226,7 @@
                                            (name "stale")
                                            (value "1"))))
                                      '())))
-             (body `((header (@ (class "feeds-head"))
+             (body `((header (@ (class "page-head"))
                              (h1 "Gemerkt "
                                  (span (@ (class "qual"))
                                        ,(string-append
@@ -1227,7 +1240,7 @@
                                            (number->string stale-n)
                                            " veraltet")
                                           ""))))
-                             (a (@ (class "admin-link") (href "/feeds"))
+                             (a (@ (class "back") (href "/feeds"))
                                 "← Feeds")
                              ;; Two cog labels: ⚙ toggles the filter+bulk panel,
                              ;; ＋ toggles the manual-add panel. The actual
@@ -1256,7 +1269,7 @@
                      (div (@ (class "filters-wrap"))
                           (form (@ (method "get")
                                    (action "/feeds/pinned")
-                                   (class "feed-filters pinned-filters"))
+                                   (class "toolbar feed-filters pinned-filters"))
                                 (input (@ (type "search")
                                           (name "q")
                                           (placeholder "Gemerkte durchsuchen")
@@ -1334,7 +1347,7 @@
                           ;; Manual add form.
                           (form (@ (method "post")
                                    (action "/feeds/pinned/add")
-                                   (class "pinned-add"))
+                                   (class "panel pinned-add"))
                                 (h2 "URL hinzufügen")
                                 (label "URL "
                                        (input
@@ -1372,24 +1385,30 @@
         (html-response (render-page req auth
                                     '((title . "Gemerkt")
                                       (active . feeds)
-                                      (body-class . "feeds-page pinned-page"))
+                                      (body-class . "wide feeds-page pinned-page"))
                                     (html->string body)))))
 
-    (define (cat-order-row-sxml c)
+    ;; A <form> may not sit between <tr> and <td>: the form lives in the
+    ;; last cell and the number input joins it through its form attribute.
+    (define (cat-order-row-sxml c i)
       (let ((name (row-field c "name"))
-            (order (row-field c "sort_order")))
-        `(tr (form (@ (method "post") (action "/feeds/admin/category-order"))
-                   (td ,name
-                       (input (@ (type "hidden")
-                                 (name "name")
-                                 (value ,name))))
-                   (td (input (@ (type "number")
-                                 (name "sort_order")
-                                 (value ,order)
-                                 (min "0")
-                                 (max "10000"))))
-                   (td (button (@ (type "submit") (class "linkish"))
-                               "speichern"))))))
+            (order (row-field c "sort_order"))
+            (fid (string-append "cat-order-" (number->string i))))
+        `(tr (td ,name)
+             (td (input (@ (type "number")
+                           (name "sort_order")
+                           (form ,fid)
+                           (value ,order)
+                           (min "0")
+                           (max "10000")
+                           (aria-label ,(string-append "Reihenfolge " name)))))
+             (td (form (@ (method "post")
+                          (action "/feeds/admin/category-order")
+                          (id ,fid)
+                          (class "inline"))
+                       (input (@ (type "hidden") (name "name") (value ,name)))
+                       (button (@ (type "submit") (class "linkish"))
+                               "Speichern"))))))
 
     (define (skip-row-sxml sp)
       (let ((sid (row-field sp "id"))
@@ -1402,9 +1421,10 @@
              (td (form (@ (method "post")
                           (action ,(string-append "/feeds/admin/skip-pattern/"
                                                   sid "/delete"))
-                          (class "inline"))
+                          (class "inline")
+                          (data-confirm "Dieses Muster entfernen?"))
                        (button (@ (type "submit") (class "linkish danger"))
-                               "entfernen"))))))
+                               "Entfernen"))))))
 
     (define (feed-row-sxml f)
       (let* ((id (row-field f "id"))
@@ -1433,7 +1453,10 @@
                                  (name "refresh")
                                  (size "5")
                                  (value ,(format-duration refresh-int))))
-                       (button (@ (type "submit") (class "linkish")) "↵")))
+                       (button (@ (type "submit") (class "linkish")
+                                  (title "Übernehmen")
+                                  (aria-label "Übernehmen"))
+                               "↵")))
              (td (form (@ (method "post")
                           (action ,(string-append base "/min-entries"))
                           (class "inline"))
@@ -1443,7 +1466,10 @@
                                  (min "0")
                                  (max "50")
                                  (value ,pin)))
-                       (button (@ (type "submit") (class "linkish")) "↵")))
+                       (button (@ (type "submit") (class "linkish")
+                                  (title "Übernehmen")
+                                  (aria-label "Übernehmen"))
+                               "↵")))
              (td ,last)
              (td ,fails)
              (td (@ (class "err")) ,err)
@@ -1453,33 +1479,33 @@
                           (class "inline"))
                        (button (@ (class "linkish"))
                                ,(if (string=? enabled "yes")
-                                    "deaktivieren"
-                                    "aktivieren")))
+                                    "Deaktivieren"
+                                    "Aktivieren")))
                  " "
                  (form (@ (method "post")
                           (action ,(string-append base "/refresh"))
                           (class "inline"))
-                       (button (@ (class "linkish")) "jetzt aktualisieren"))
+                       (button (@ (class "linkish")) "Jetzt aktualisieren"))
                  " "
                  (form (@ (method "post")
                           (action ,(string-append base "/delete"))
                           (class "inline")
                           (data-confirm
                            "Diesen Feed und alle seine Einträge löschen?"))
-                       (button (@ (class "linkish danger")) "löschen"))))))
+                       (button (@ (class "linkish danger")) "Löschen"))))))
 
     (define (render-admin-page req auth cfg)
       (let* ((feeds (list-feeds cfg))
              (cat-orders (list-category-orders cfg))
              (skips (list-skip-patterns cfg))
-             (body `((header (@ (class "feeds-head"))
+             (body `((header (@ (class "page-head"))
                              (h1 "Feed-Verwaltung")
-                             (a (@ (href "/feeds"))
-                                ,(raw "← zurück zu den Feeds")))
+                             (a (@ (class "back") (href "/feeds"))
+                                "← Feeds"))
                      ;; Add-feed form: refresh accepts duration strings like 1h.
                      (form (@ (method "post")
                               (action "/feeds/admin")
-                              (class "feed-new"))
+                              (class "panel feed-new"))
                            (h2 "Feed hinzufügen")
                            (label "URL "
                                   (input
@@ -1510,13 +1536,19 @@
                            (button (@ (type "submit")) "Hinzufügen"))
                      (section (@ (class "cat-orders"))
                               (h2 "Kategorien")
-                              (table (@ (class "feed-table"))
+                              (table (@ (class "data feed-table"))
                                      (thead
                                       (tr (th "Name")
                                           (th "Reihenfolge")
                                           (th)))
                                      (tbody
-                                      ,@(map cat-order-row-sxml cat-orders))))
+                                      ,@(let loop ((cs cat-orders) (i 0) (acc '()))
+                                          (if (null? cs)
+                                              (reverse acc)
+                                              (loop (cdr cs) (+ i 1)
+                                                    (cons (cat-order-row-sxml
+                                                           (car cs) i)
+                                                          acc)))))))
                      (section (@ (class "skip-patterns"))
                               (h2 "Ausschlussmuster")
                               (p (@ (class "hint"))
@@ -1525,7 +1557,7 @@
                                  "stillschweigend verworfen.")
                               (form (@ (method "post")
                                        (action "/feeds/admin/skip-pattern")
-                                       (class "skip-new inline"))
+                                       (class "toolbar skip-new"))
                                     (select
                                      (@ (name "kind"))
                                      (option (@ (value "prefix"))
@@ -1538,13 +1570,13 @@
                                         (required #t)
                                         (placeholder "z. B. Anzeige")))
                                     (button (@ (type "submit")) "Hinzufügen"))
-                              (table (@ (class "feed-table"))
+                              (table (@ (class "data feed-table"))
                                      (thead
                                       (tr (th "Art") (th "Muster") (th)))
                                      (tbody ,@(map skip-row-sxml skips))))
-                     (table (@ (class "feed-table"))
+                     (table (@ (class "data feed-table"))
                             (thead (tr (th "ID")
-                                       (th "Kat.")
+                                       (th "Kategorie")
                                        (th "Kürzel")
                                        (th "Titel")
                                        (th "URL")
@@ -1553,8 +1585,8 @@
                                         (@
                                          (title
                                           "Mindestanzahl Einträge pro Feed, unabhängig von der Kategoriegrenze"))
-                                        "Min.")
-                                       (th "zuletzt abgerufen")
+                                        "Min. Einträge")
+                                       (th "Zuletzt abgerufen")
                                        (th "Fehlversuche")
                                        (th "Fehler")
                                        (th)))
@@ -1562,7 +1594,7 @@
         (html-response (render-page req auth
                                     '((title . "Feed-Verwaltung")
                                       (active . feeds)
-                                      (body-class . "feeds-page"))
+                                      (body-class . "wide feeds-admin"))
                                     (html->string body)))))
 
     ;; ==============================================================
@@ -1629,7 +1661,9 @@
                           (when id (mark-entry-unread! cfg id))
                           (make-http-response
                            302
-                           (list (cons "Location" "/feeds?all=1"))
+                           (list (cons "Location"
+                                       (safe-return (http-request-form req)
+                                                    "/feeds?all=1")))
                            "")))))
 
       (router-add! router "POST" "/feeds/mark-all-read"
@@ -1643,7 +1677,7 @@
                           ;; the filter would land them on an empty page.
                           (make-http-response
                            302
-                           (list (cons "Location" "/feeds"))
+                           (list (cons "Location" (flash-url "/feeds" "marked-read")))
                            "")))))
 
       (router-add! router "POST" "/feeds/mark-older"
@@ -1662,12 +1696,12 @@
                           (make-http-response
                            302
                            (list (cons "Location"
-                                       (cond
+                                       (flash-url (cond
                                         ((string=? cat "") "/feeds")
                                         (else
                                          (string-append
                                           "/feeds?cat="
-                                          (percent-encode cat))))))
+                                          (percent-encode cat)))) "marked-read")))
                            "")))))
 
       ;; --- pinned routes ---------------------------------------------
@@ -1748,7 +1782,7 @@
                                       (make-http-response
                                        302
                                        (list
-                                        (cons "Location" "/feeds/pinned"))
+                                        (cons "Location" (flash-url "/feeds/pinned" "added")))
                                        "")))))))
 
       (router-add! router "POST" "/feeds/pinned/remove-stale"
@@ -1757,7 +1791,7 @@
                         (unpin-stale! cfg)
                         (make-http-response
                          302
-                         (list (cons "Location" "/feeds/pinned"))
+                         (list (cons "Location" (flash-url "/feeds/pinned" "removed")))
                          ""))))
 
       (router-add! router "POST" "/feeds/pinned/remove-current"
@@ -1784,7 +1818,7 @@
                           (unpin-by-ids! cfg ids)
                           (make-http-response
                            302
-                           (list (cons "Location" (pinned-redirect form)))
+                           (list (cons "Location" (flash-url (pinned-redirect form) "removed")))
                            "")))))
 
       (router-add! router "GET" "/feeds/admin"
@@ -1824,7 +1858,7 @@
                                                  refresh)
                                       (make-http-response
                                        302
-                                       (list (cons "Location" "/feeds/admin"))
+                                       (list (cons "Location" (flash-url "/feeds/admin" "added")))
                                        "")))))))
 
       (router-add! router "POST" "/feeds/admin/:id/refresh-interval"
@@ -1838,7 +1872,7 @@
                                  (set-refresh-seconds! cfg id refresh)
                                  (make-http-response
                                   302
-                                  (list (cons "Location" "/feeds/admin"))
+                                  (list (cons "Location" (flash-url "/feeds/admin" "saved")))
                                   ""))
                                 (else (render-error 400
                                                     "Das Intervall muss eine Dauer ≥ 30s sein.")))))))
@@ -1858,7 +1892,7 @@
                                                               (exact order))
                                       (make-http-response
                                        302
-                                       (list (cons "Location" "/feeds/admin"))
+                                       (list (cons "Location" (flash-url "/feeds/admin" "saved")))
                                        "")))))))
 
       (router-add! router "POST" "/feeds/admin/:id/min-entries"
@@ -1872,7 +1906,7 @@
                                  (set-min-entries! cfg id (exact n))
                                  (make-http-response
                                   302
-                                  (list (cons "Location" "/feeds/admin"))
+                                  (list (cons "Location" (flash-url "/feeds/admin" "saved")))
                                   ""))
                                 (else (render-error 400
                                                     "Die Mindestanzahl muss eine ganze Zahl ≥ 0 sein.")))))))
@@ -1893,7 +1927,7 @@
                                 (else (add-skip-pattern! cfg pat kind)
                                       (make-http-response
                                        302
-                                       (list (cons "Location" "/feeds/admin"))
+                                       (list (cons "Location" (flash-url "/feeds/admin" "added")))
                                        "")))))))
 
       (router-add! router "POST" "/feeds/admin/skip-pattern/:id/delete"
@@ -1903,7 +1937,7 @@
                           (when id (delete-skip-pattern! cfg id))
                           (make-http-response
                            302
-                           (list (cons "Location" "/feeds/admin"))
+                           (list (cons "Location" (flash-url "/feeds/admin" "removed")))
                            "")))))
 
       (router-add! router "POST" "/feeds/admin/:id/delete"
@@ -1913,7 +1947,7 @@
                           (when id (delete-feed! cfg id))
                           (make-http-response
                            302
-                           (list (cons "Location" "/feeds/admin"))
+                           (list (cons "Location" (flash-url "/feeds/admin" "deleted")))
                            "")))))
 
       (router-add! router "POST" "/feeds/admin/:id/toggle"
@@ -1923,7 +1957,7 @@
                           (when id (toggle-feed! cfg id))
                           (make-http-response
                            302
-                           (list (cons "Location" "/feeds/admin"))
+                           (list (cons "Location" (flash-url "/feeds/admin" "saved")))
                            "")))))
 
       (router-add! router "POST" "/feeds/admin/:id/refresh"
@@ -1933,5 +1967,5 @@
                           (when id (force-refresh! cfg id))
                           (make-http-response
                            302
-                           (list (cons "Location" "/feeds/admin"))
+                           (list (cons "Location" (flash-url "/feeds/admin" "refreshing")))
                            ""))))))))

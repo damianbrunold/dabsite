@@ -327,6 +327,28 @@
                       (string->number (vector-ref (car (pg-result-rows res))
                                                   0)))))))
 
+    ;; Edit in place. An empty completed-str keeps the time it had.
+    (define (update-entry! cfg id text minutes completed-str topic-names)
+      (with-db cfg
+        (lambda (c)
+          (with-pg-transaction c
+            (lambda (c)
+              (if (or (not completed-str) (string=? completed-str ""))
+                  (pg-exec c
+                           "UPDATE tracker_done SET text = $1, minutes = $2 WHERE id = $3"
+                           text minutes id)
+                  (pg-exec c
+                           "UPDATE tracker_done SET text = $1, minutes = $2, completed = $3::timestamptz WHERE id = $4"
+                           text minutes completed-str id))
+              (pg-exec c "DELETE FROM tracker_done_topics WHERE done_id = $1"
+                       id)
+              (for-each (lambda (name)
+                          (let ((tid (ensure-topic-c! c name)))
+                            (pg-exec c
+                                     "INSERT INTO tracker_done_topics (done_id, topic_id) VALUES ($1, $2) ON CONFLICT DO NOTHING"
+                                     id tid)))
+                        topic-names))))))
+
     (define (delete-entry! cfg id)
       (exec cfg "DELETE FROM tracker_done WHERE id = $1" (list id)))
 
@@ -358,7 +380,7 @@
     ;; ============================================================
 
     (define (filters-sxml q topics-selected from-d to-d topics)
-      `(form (@ (method "get") (action "/tracker") (class "feed-filters"))
+      `(form (@ (method "get") (action "/tracker") (class "toolbar"))
              (input (@ (type "search")
                        (name "q")
                        (placeholder "Text suchen")
@@ -400,8 +422,8 @@
                                              #t))))
                                         (span ,(row-field t "name")))))
                                   topics)))
-             (button (@ (type "submit")) "Anwenden")
-             (a (@ (class "admin-link") (href "/tracker/topics")) "Themen")))
+             (button (@ (type "submit")) "Übernehmen")
+             (a (@ (class "sublink") (href "/tracker/topics")) "Themen")))
 
     (define (summary-sxml totals per-topic)
       (let* ((total-mins (or (string->number
@@ -434,21 +456,34 @@
                                            (span (@ (class "count"))
                                                  ,(row-field s "entries")
                                                  ,(raw "&nbsp;")
-                                                 "Eintr."))))
+                                                 ,(if (equal? (row-field s "entries")
+                                                              "1")
+                                                      "Eintrag"
+                                                      "Einträge")))))
                                      per-topic)))))))
 
     (define (quick-add-sxml topics prefill)
-      ;; prefill is an alist with keys 'text, 'minutes, 'topics, 'when.
+      ;; prefill is an alist with keys 'text, 'minutes, 'topics, 'when,
+      ;; and optionally 'id (editing that entry) and 'error (why the
+      ;; last submission was not saved).
       (let ((pf-text (or (and prefill (assq-ref prefill 'text)) ""))
             (pf-minutes (or (and prefill (assq-ref prefill 'minutes)) ""))
             (pf-topics (or (and prefill (assq-ref prefill 'topics)) ""))
-            (pf-when (or (and prefill (assq-ref prefill 'when)) "")))
+            (pf-when (or (and prefill (assq-ref prefill 'when)) ""))
+            (edit-id (and prefill (assq-ref prefill 'id)))
+            (err (and prefill (assq-ref prefill 'error))))
         `(form (@ (method "post")
                   (action "/tracker")
-                  (class "feed-new tracker-add")
+                  (class ,(if edit-id
+                              "panel tracker-add editing"
+                              "panel tracker-add"))
                   (data-tracker-add #t)
                   (data-topic-case "lower"))
-               (h2 "Neuer Eintrag")
+               (h2 ,(if edit-id "Eintrag bearbeiten" "Neuer Eintrag"))
+               ,@(if edit-id
+                     `((input (@ (type "hidden") (name "id") (value ,edit-id))))
+                     '())
+               ,@(if err `((p (@ (class "error")) ,err)) '())
                (label (@ (class "tracker-what"))
                       "Was "
                       (textarea (@ (name "text")
@@ -474,7 +509,11 @@
                       (input (@ (type "datetime-local")
                                 (name "completed")
                                 (value ,pf-when))))
-               (button (@ (type "submit")) "Erfassen")
+               ,(if edit-id
+                    `(div (@ (class "actions"))
+                          (button (@ (type "submit")) "Speichern")
+                          (a (@ (href "/tracker")) "Abbrechen"))
+                    `(button (@ (type "submit")) "Erfassen"))
                ;; Known topics as toggle buttons; site.js wires the clicks.
                (div (@ (class "tracker-topic-buttons")
                        (data-tracker-topics #t))
@@ -503,22 +542,20 @@
              (td (@ (class "topics")) ,tops)
              (td (@ (class "r")) ,(format-minutes mins))
              (td (@ (class "acts"))
-                 (form (@ (method "post")
-                          (action ,(string-append "/tracker/" id "/edit"))
-                          (class "inline"))
-                       (button (@ (class "linkish")) "bearbeiten"))
+                 (a (@ (href ,(string-append "/tracker?edit=" id)))
+                    "Bearbeiten")
                  " "
                  (form (@ (method "post")
                           (action ,(string-append "/tracker/" id "/delete"))
                           (class "inline")
                           (data-confirm "Diesen Eintrag löschen?"))
-                       (button (@ (class "linkish danger")) "löschen"))))))
+                       (button (@ (class "linkish danger")) "Löschen"))))))
 
     (define (entry-list-sxml entries)
       (cond ((null? entries) `(p (@ (class "empty")) "Keine Treffer."))
-            (else `(table (@ (class "tracker-list mobile-cards"))
-                          (thead (tr (th "wann")
-                                     (th "was")
+            (else `(table (@ (class "data tracker-list mobile-cards"))
+                          (thead (tr (th "Wann")
+                                     (th "Was")
                                      (th "Themen")
                                      (th (@ (class "r")) "Dauer")
                                      (th)))
@@ -559,10 +596,14 @@
                                       "Alle anzeigen")
                                      "."))
                                 (else "")))
-             (body `((header (@ (class "feeds-head"))
-                             (a (@ (class "admin-link") (href ,export-href))
-                                "CSV exportieren"))
-                     ,(filters-sxml q topics-selected from-d to-d active)
+             (body `((header (@ (class "page-head"))
+                             (a (@ (class "sublink") (href ,export-href))
+                                "CSV exportieren")
+                             ,(toggle-label-sxml "filters" "tracker-filters"
+                                                 "Filter ein-/ausblenden"))
+                     ,@(toggle-panel-sxml "filters" "tracker-filters"
+                                          (filters-sxml q topics-selected
+                                                        from-d to-d active))
                      ,(quick-add-sxml active prefill)
                      ,(summary-sxml totals per-topic)
                      ,window-note
@@ -570,7 +611,7 @@
         (html-response (render-page req auth
                                     '((title . "Zeiterfassung")
                                       (active . tracker)
-                                      (body-class . "feeds-page"))
+                                      (body-class . "wide tracker-page"))
                                     (html->string body)))))
 
     (define (export-query q topics-selected from-d to-d all?)
@@ -607,7 +648,7 @@
                                                   "/archive"))
                           (class "inline"))
                        (button (@ (class "linkish"))
-                               ,(if archived? "reaktivieren" "archivieren")))
+                               ,(if archived? "Reaktivieren" "Archivieren")))
                  " "
                  (form (@ (method "post")
                           (action ,(string-append "/tracker/topics/" id
@@ -615,28 +656,28 @@
                           (class "inline")
                           (data-confirm
                            "Dieses Thema löschen? Nur möglich, wenn kein Eintrag es verwendet."))
-                       (button (@ (class "linkish danger")) "löschen"))))))
+                       (button (@ (class "linkish danger")) "Löschen"))))))
 
     (define (render-topics-admin req auth cfg)
       (let* ((topics (list-topics cfg #t))
-             (body `((header (@ (class "feeds-head"))
+             (body `((header (@ (class "page-head"))
                              (h1 "Themen der Zeiterfassung")
-                             (a (@ (href "/tracker")) ,(raw "← zurück")))
+                             (a (@ (class "back") (href "/tracker")) "← Zeiterfassung"))
                      (form (@ (method "post")
                               (action "/tracker/topics")
-                              (class "skip-new inline"))
+                              (class "toolbar"))
                            (input (@ (type "text")
                                      (name "name")
                                      (required #t)
                                      (placeholder "neues Thema")))
                            (button (@ (type "submit")) "Hinzufügen"))
-                     (table (@ (class "feed-table"))
+                     (table (@ (class "data"))
                             (thead (tr (th "Name") (th "Status") (th)))
                             (tbody ,@(map topic-row-sxml topics))))))
         (html-response (render-page req auth
                                     '((title . "Themen der Zeiterfassung")
                                       (active . tracker)
-                                      (body-class . "feeds-page"))
+                                      (body-class . "wide tracker-page"))
                                     (html->string body)))))
 
     ;; ============================================================
@@ -667,15 +708,23 @@
                                (to-d (param-or req "to" ""))
                                (all? (string=? (param-or req "all" "") "1"))
                                (tops (params-all req "topic"))
+                               (edit-id (string->number
+                                         (param-or req "edit" "")))
+                               (row (and edit-id
+                                         (find-entry-row cfg edit-id)))
                                (prefill
-                                (list (cons 'text
-                                            (param-or req "edit_text" ""))
-                                      (cons 'minutes
-                                            (param-or req "edit_minutes" ""))
-                                      (cons 'topics
-                                            (param-or req "edit_topics" ""))
-                                      (cons 'when
-                                            (param-or req "edit_when" "")))))
+                                (if row
+                                    (list (cons 'id (number->string edit-id))
+                                          (cons 'text (row-field row "text"))
+                                          (cons 'minutes
+                                                (row-field row "minutes"))
+                                          (cons 'topics
+                                                (row-field row "topics"))
+                                          (cons 'when
+                                                (edit-when-string
+                                                 (row-field row
+                                                            "completed_iso"))))
+                                    '())))
                           (render-main req auth cfg
                                        (non-empty-or-false q)
                                        tops
@@ -688,6 +737,7 @@
         (require-auth auth
                       (lambda (req params)
                         (let* ((form (http-request-form req))
+                               (id (string->number (form-ref form "id" "")))
                                (text (string-trim-both
                                       (form-ref form "text" "")))
                                (mins-raw (form-ref form "minutes" ""))
@@ -695,55 +745,42 @@
                                (when-s (string-trim-both
                                         (form-ref form "completed" "")))
                                (topics-s (form-ref form "topics" ""))
-                               (topic-names (split-topics topics-s)))
+                               (topic-names (split-topics topics-s))
+                               (retry
+                                (lambda (msg)
+                                  (render-main req auth cfg #f '() #f #f #f
+                                               `(,@(if id
+                                                       `((id . ,(number->string id)))
+                                                       '())
+                                                 (text . ,text)
+                                                 (minutes . ,mins-raw)
+                                                 (topics . ,topics-s)
+                                                 (when . ,when-s)
+                                                 (error . ,msg))))))
                           (cond ((string=? text "")
-                                 (render-error 400 "Text ist erforderlich."))
+                                 (retry "Bitte angeben, was gemacht wurde."))
                                 ((not mins)
-                                 (render-error 400
-                                               "Dauer nicht verstanden (z. B. 90 oder 1:30)."))
+                                 (retry "Dauer nicht verstanden (z. B. 90, 1:30 oder 45m)."))
+                                ((and id (not (find-entry-row cfg id)))
+                                 (render-error 404 "Eintrag nicht gefunden."))
+                                (id (update-entry! cfg id text mins when-s
+                                                   topic-names)
+                                    (redirect-flash "/tracker" "saved"))
                                 (else (create-entry! cfg text mins when-s
                                                      topic-names)
-                                      (make-http-response
-                                       302
-                                       (list (cons "Location" "/tracker"))
-                                       "")))))))
+                                      (redirect-flash "/tracker" "recorded")))))))
 
+      ;; Old links posted here (and deleted the entry to refill the
+      ;; form); now editing is a real update: just open the form.
       (router-add! router "POST" "/tracker/:id/edit"
         (require-auth auth
                       (lambda (req params)
-                        (let* ((id (string->number (params-ref params "id")))
-                               (row (and id (find-entry-row cfg id))))
-                          (cond ((not row)
-                                 (render-error 404 "Eintrag nicht gefunden."))
-                                (else (let*
-                                          ((text (row-field row "text"))
-                                           (minutes
-                                            (or
-                                             (string->number
-                                              (row-field row "minutes"))
-                                             0))
-                                           (topics (row-field row "topics"))
-                                           (when-s
-                                            (edit-when-string
-                                             (row-field row
-                                                        "completed_iso"))))
-                                        (delete-entry! cfg id)
-                                        (make-http-response
-                                         302
-                                         (list
-                                          (cons
-                                           "Location"
-                                           (string-append
-                                            "/tracker?edit_text="
-                                            (percent-encode text)
-                                            "&edit_minutes="
-                                            (percent-encode
-                                             (number->string minutes))
-                                            "&edit_topics="
-                                            (percent-encode topics)
-                                            "&edit_when="
-                                            (percent-encode when-s))))
-                                         ""))))))))
+                        (make-http-response
+                         302
+                         (list (cons "Location"
+                                     (string-append "/tracker?edit="
+                                                    (params-ref params "id"))))
+                         ""))))
 
       (router-add! router "POST" "/tracker/:id/delete"
         (require-auth auth
@@ -752,7 +789,7 @@
                           (when id (delete-entry! cfg id))
                           (make-http-response
                            302
-                           (list (cons "Location" "/tracker"))
+                           (list (cons "Location" (flash-url "/tracker" "deleted")))
                            "")))))
 
       ;; --- CSV export ---
@@ -814,7 +851,7 @@
                                       (make-http-response
                                        302
                                        (list
-                                        (cons "Location" "/tracker/topics"))
+                                        (cons "Location" (flash-url "/tracker/topics" "added")))
                                        "")))))))
 
       (router-add! router "POST" "/tracker/topics/:id/archive"
@@ -824,7 +861,7 @@
                           (when id (toggle-topic-archived! cfg id))
                           (make-http-response
                            302
-                           (list (cons "Location" "/tracker/topics"))
+                           (list (cons "Location" (flash-url "/tracker/topics" "saved")))
                            "")))))
 
       (router-add! router "POST" "/tracker/topics/:id/delete"
@@ -835,5 +872,5 @@
                             (guard (exn (#t #f)) (delete-topic! cfg id)))
                           (make-http-response
                            302
-                           (list (cons "Location" "/tracker/topics"))
+                           (list (cons "Location" (flash-url "/tracker/topics" "deleted")))
                            ""))))))))

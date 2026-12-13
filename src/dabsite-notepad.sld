@@ -194,7 +194,7 @@
 
     (define (render-list-view req auth cfg q)
       (let* ((notes (list-notes cfg q))
-             (body `((header (@ (class "list-head"))
+             (body `((header (@ (class "page-head"))
                              (form (@ (method "get")
                                       (action "/notes")
                                       (class "search"))
@@ -225,18 +225,18 @@
               (else (let* ((body-text (note-field note "body"))
                            (body-node (cond
                                        ((markdown-note? body-text)
-                                        ;; "page" class reuses landing-page typography.
+                                        ;; same typography as the pages
                                         `(article
-                                          (@ (class "page"))
+                                          (@ (class "prose"))
                                           ,(raw
                                             (markdown->html
                                              (strip-markdown-marker
                                               body-text)))))
                                        (else
-                                        `(pre (@ (class "note-body"))
+                                        `(pre (@ (class "text-body"))
                                               ,body-text))))
                            (page-body `((header
-                                         (@ (class "note-head"))
+                                         (@ (class "page-head detail-head"))
                                          (h1 ,(note-field note "name"))
                                          (div (@ (class "meta"))
                                               "geändert "
@@ -265,8 +265,8 @@
                                              "Diese Notiz löschen?"))
                                            (button
                                             (@ (type "submit")
-                                               (class "danger"))
-                                            "löschen"))))
+                                               (class "linkish danger"))
+                                            "Löschen"))))
                                         ,body-node)))
                       (html-response (render-page
                                       req
@@ -361,7 +361,7 @@
               (else (create-note! cfg name body)
                     (make-http-response
                      302
-                     (list (cons "Location" (string-append "/notes/" name)))
+                     (list (cons "Location" (flash-url (string-append "/notes/" name) "saved")))
                      "")))))
 
     (define (handle-edit req params cfg auth)
@@ -373,13 +373,13 @@
               (else (update-note! cfg name body)
                     (make-http-response
                      302
-                     (list (cons "Location" (string-append "/notes/" name)))
+                     (list (cons "Location" (flash-url (string-append "/notes/" name) "saved")))
                      "")))))
 
     (define (handle-delete req params cfg auth)
       (let ((name (params-ref params "name")))
         (delete-note! cfg name)
-        (make-http-response 302 (list (cons "Location" "/notes")) "")))
+        (make-http-response 302 (list (cons "Location" (flash-url "/notes" "deleted"))) "")))
 
     ;; --- route registration ---
 

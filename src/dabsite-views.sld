@@ -2,10 +2,16 @@
   (import (scheme base)
           (scheme cxr)
           (scm html builder)
+          (scm net http request)
           (scm net http response)
+          (scm net http route)
           (dabsite auth))
-  (export html-response
+  (export flash-url
+          html-response
+          redirect-flash
           keymap-select-sxml
+          toggle-label-sxml
+          toggle-panel-sxml
           render-error
           render-page)
   (begin
@@ -19,6 +25,9 @@
     ;;   title         — page <title> (string)
     ;;   active        — symbol identifying the active nav entry: 'home, 'notes
     ;;   body-class    — extra class on <body>
+    ;;   live          — #t: site.js sends the page's POST forms in the
+    ;;                   background and swaps in the new <main> (no reload,
+    ;;                   no jump); without JS they submit as usual
     ;;   lang          — BCP 47 language tag for <html lang="…">; falls
     ;;                   back to (site-lang). Use this on pages whose
     ;;                   primary text differs from the site default.
@@ -39,6 +48,67 @@
                       (option (@ (value "standard")) "Standard")
                       (option (@ (value "emacs")) "Emacs")
                       (option (@ (value "vim")) "Vim"))))
+
+;; Panels folded away on phones (filters, add forms): a button-like
+    ;; label in the page head (⚙ or ＋) toggles a hidden checkbox that
+    ;; shows the panel; on wider screens the label is hidden and the
+    ;; panel always shown. kind is "filters" or "add"; id names the
+    ;; checkbox and must be unique on the page.
+    (define (toggle-label-sxml kind id label)
+      `(label (@ (for ,id)
+                 (class ,(string-append kind "-cog"))
+                 (aria-label ,label)
+                 (title ,label))
+              ,(if (string=? kind "add") "＋" "⚙")))
+
+    (define (toggle-panel-sxml kind id . body)
+      `((input (@ (type "checkbox") (id ,id)
+                  (class ,(string-append kind "-toggle"))))
+        (div (@ (class ,(string-append kind "-wrap"))) ,@body)))
+
+;; Flash messages: after a POST the handler redirects to a page with
+    ;; ?ok=<key>; render-page shows the message for that key once, and
+    ;; site.js removes the parameter from the address bar (so a reload or
+    ;; a bookmark does not show it again). Only known keys show anything.
+    (define flash-messages
+      '(("saved" . "Gespeichert.")
+        ("created" . "Angelegt.")
+        ("added" . "Hinzugefügt.")
+        ("recorded" . "Erfasst.")
+        ("deleted" . "Gelöscht.")
+        ("removed" . "Entfernt.")
+        ("uploaded" . "Hochgeladen.")
+        ("imported" . "Importiert.")
+        ("voted" . "Danke! Deine Antwort ist gespeichert.")
+        ("closed" . "Umfrage geschlossen.")
+        ("reopened" . "Umfrage wieder geöffnet.")
+        ("marked-read" . "Als gelesen markiert.")
+        ("cleared" . "Erledigte Artikel entfernt.")
+        ("renamed" . "Umbenannt.")
+        ("skipped" . "Termin ausgelassen.")
+        ("ended" . "Serie beendet.")
+        ("refreshing" . "Wird aktualisiert.")
+        ("updated" . "Geändert.")))
+
+    (define (flash-url location key)
+      (let loop ((i 0))
+        (cond ((= i (string-length location))
+               (string-append location "?ok=" key))
+              ((char=? (string-ref location i) #\?)
+               (string-append location "&ok=" key))
+              (else (loop (+ i 1))))))
+
+    (define (redirect-flash location key)
+      (make-http-response 302
+                          (list (cons "Location" (flash-url location key)))
+                          ""))
+
+    (define (flash-sxml req)
+      (let* ((p (assoc "ok" (url-query-params (http-request-url req))))
+             (m (and p (assoc (cdr p) flash-messages))))
+        (if m
+            `(p (@ (class "flash") (role "status")) ,(cdr m))
+            "")))
 
     (define (opt-ref opts key default)
       (let ((p (assq key opts))) (if p (cdr p) default)))
@@ -163,6 +233,7 @@
              (active (opt-ref opts 'active 'home))
              (body-class (opt-ref opts 'body-class #f))
              (lang (opt-ref opts 'lang (site-lang)))
+             (live? (opt-ref opts 'live #f))
              ;; body-html is either a string (legacy, from pages still
              ;; building to a port) or an SXML tree (new style). We
              ;; wrap strings in (raw …) so they pass through unescaped.
@@ -170,32 +241,12 @@
                               (else body-html))))
         (string-append (html->string (html5
                                       `(@ (lang ,lang))
-                                      `(head
-                                        (meta (@ (charset "utf-8")))
-                                        (meta
-                                         (@
-                                          (name "viewport")
-                                          (content
-                                           "width=device-width, initial-scale=1")))
-                                        (title ,title)
-                                        (link
-                                         (@ (rel "icon")
-                                            (type "image/png")
-                                            (href ,(static-url "icon.png"))))
-                                        ;; theme.js runs synchronously so the chosen theme is
-                                        ;; applied before first paint. Both scripts are same-
-                                        ;; origin so the strict CSP (script-src 'self') is happy.
-                                        (script
-                                         (@ (src ,(static-url "theme.js"))))
-                                        (link
-                                         (@ (rel "stylesheet")
-                                            (href ,(static-url "site.css"))))
-                                        (script
-                                         (@ (src ,(static-url "site.js"))
-                                            (defer #t))))
+                                      (page-head-sxml title)
                                       `(body (@ (class ,body-class))
                                              ,(nav-sxml req auth active title)
-                                             (main ,body-node))))
+                                             (main (@ (data-live ,live?))
+                                                   ,(flash-sxml req)
+                                                   ,body-node))))
                        "\n")))
 
     (define (html-response body)
@@ -203,17 +254,36 @@
                           '(("Content-Type" . "text/html; charset=utf-8"))
                           body))
 
+    ;; Error pages are standalone (no request at hand, so no nav), but
+    ;; share the head and offer a way back: site.js turns the link into
+    ;; history.back() when there is somewhere to go back to.
+    (define (status-title status)
+      (case status
+        ((400) "Ungültige Eingabe")
+        ((403) "Kein Zugriff")
+        ((404) "Nicht gefunden")
+        ((409) "Konflikt")
+        ((413) "Zu gross")
+        ((500) "Interner Fehler")
+        (else "Fehler")))
+
     (define (render-error status msg)
       (make-http-response status
                           '(("Content-Type" . "text/html; charset=utf-8"))
                           (html->string
                            (html5 `(@ (lang ,(site-lang)))
-                                  `(head
-                                    (meta (@ (charset "utf-8")))
-                                    (title "Fehler")
-                                    (link
-                                     (@ (rel "stylesheet")
-                                        (href ,(static-url "site.css")))))
+                                  (page-head-sxml (status-title status))
                                   `(body
-                                    (main (h1 ,(number->string status))
-                                          (p ,msg)))))))))
+                                    (main (@ (class "error-page"))
+                                          (h1 ,(status-title status)
+                                              " "
+                                              (span (@ (class "status"))
+                                                    ,(number->string status)))
+                                          (p ,msg)
+                                          (p (@ (class "error-actions"))
+                                             (a (@ (class "btn")
+                                                   (href "/")
+                                                   (data-history-back #t))
+                                                "← Zurück")
+                                             " "
+                                             (a (@ (href "/")) "Zur Startseite"))))))))))

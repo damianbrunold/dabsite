@@ -361,7 +361,9 @@
       (html-response (render-page req auth
                                   (list (cons 'title title)
                                         (cons 'active active)
-                                        (cons 'body-class "feeds-page"))
+                                        (cons 'body-class "grocery-page")
+                                        ;; small actions update in place
+                                        (cons 'live #t))
                                   (html->string body))))
 
     ;; ---- landing ----
@@ -385,22 +387,22 @@
                       (action ,(string-append "/grocery/lists/" id "/delete"))
                       (class "inline rm")
                       (data-confirm "Diese Liste löschen?"))
-                   (button (@ (class "linkish danger")) "löschen")))))
+                   (button (@ (class "linkish danger")) "Löschen")))))
 
     (define (render-landing req auth cfg)
       (let* ((lists (list-lists cfg))
              (shops (list-shops cfg))
-             (body `((header (@ (class "feeds-head"))
-                             (a (@ (class "admin-link")
+             (body `((header (@ (class "page-head"))
+                             (a (@ (class "sublink")
                                    (href "/grocery/items"))
                                 "Artikel")
                              " "
-                             (a (@ (class "admin-link")
+                             (a (@ (class "sublink")
                                    (href "/grocery/shops"))
                                 "Läden"))
                      (form (@ (method "post")
                               (action "/grocery/lists")
-                              (class "grocery-newlist"))
+                              (class "toolbar"))
                            (label "Laden "
                                   (select
                                    (@ (name "shop"))
@@ -416,7 +418,7 @@
                      ,(if (null? lists)
                           `(p (@ (class "empty"))
                               "Noch keine Einkaufslisten.")
-                          `(ul (@ (class "grocery-lists"))
+                          `(ul (@ (class "link-rows"))
                                ,@(map list-row-sxml lists))))))
         (page-sxml req auth "Einkauf" 'grocery body)))
 
@@ -433,12 +435,14 @@
         `(li (@ (class ,(if bought "bought" "open")) (data-entry-id ,eid))
              (button (@ (type "button")
                         (class "drag-handle")
+                        (title "Ziehen zum Umsortieren")
                         (aria-label "Ziehen zum Umsortieren"))
                      "⠿")
              (form (@ (method "post")
                       (action ,(string-append action-base "/toggle"))
                       (class "inline toggle"))
-                   (button (@ (type "submit") (class "shop-toggle"))
+                   (button (@ (type "submit") (class "shop-toggle")
+                              (aria-pressed ,(if bought "true" "false")))
                            (span (@ (class "check") (aria-hidden "true"))
                                  ,(raw (if bought "&#x2714;" "&nbsp;")))
                            (span (@ (class "name"))
@@ -454,11 +458,11 @@
              (form (@ (method "post")
                       (action ,(string-append action-base "/dec"))
                       (class "inline rm"))
-                   (button (@ (class "linkish") (title "eins weniger")) "−"))
+                   (button (@ (type "submit") (class "icon-btn") (title "Eins weniger") (aria-label "Eins weniger")) "−"))
              (form (@ (method "post")
                       (action ,(string-append action-base "/delete"))
                       (class "inline rm"))
-                   (button (@ (class "linkish") (title "entfernen")) "×")))))
+                   (button (@ (type "submit") (class "icon-btn danger") (title "Entfernen") (aria-label "Entfernen")) "×")))))
 
     (define (entries-sxml list-id entries)
       `(section (@ (class "grocery-list"))
@@ -475,7 +479,7 @@
       (let ((lid (number->string list-id)))
         `(form (@ (method "post")
                   (action ,(string-append "/grocery/lists/" lid "/adhoc"))
-                  (class "grocery-new"))
+                  (class "toolbar grow"))
                (input (@ (type "text")
                          (name "name")
                          (required #t)
@@ -536,12 +540,12 @@
                              entries))
                            (lid (number->string list-id))
                            (body `((header
-                                    (@ (class "feeds-head"))
+                                    (@ (class "page-head"))
                                     (h1 ,(row-field l "shop_name"))
                                     " "
-                                    (a (@ (class "admin-link")
+                                    (a (@ (class "back")
                                           (href "/grocery"))
-                                       ,(raw "← Listen"))
+                                       "← Einkauf")
                                     " "
                                     (form
                                      (@
@@ -549,9 +553,11 @@
                                       (action
                                        ,(string-append "/grocery/lists/" lid
                                                        "/clear-bought"))
-                                      (class "inline"))
+                                      (class "inline")
+                                      (data-confirm
+                                       "Alle erledigten Artikel von der Liste entfernen?"))
                                      (button (@ (class "linkish"))
-                                             "erledigte entfernen"))
+                                             "Erledigte entfernen"))
                                     " "
                                     (form
                                      (@
@@ -580,17 +586,17 @@
                       (class "inline rm")
                       (data-confirm
                        "Diesen Artikel aus dem Katalog löschen?"))
-                   (button (@ (class "linkish") (title "löschen")) "×")))))
+                   (button (@ (type "submit") (class "icon-btn danger") (title "Löschen") (aria-label "Löschen")) "×")))))
 
     (define (render-items req auth cfg)
       (let* ((items (list-items cfg))
-             (body `((header (@ (class "feeds-head"))
+             (body `((header (@ (class "page-head"))
                              (h1 "Artikel")
-                             (a (@ (class "admin-link") (href "/grocery"))
-                                ,(raw "← zurück")))
+                             (a (@ (class "back") (href "/grocery"))
+                                "← Einkauf"))
                      (form (@ (method "post")
                               (action "/grocery/items")
-                              (class "grocery-new"))
+                              (class "toolbar grow"))
                            (input (@ (type "text")
                                      (name "name")
                                      (required #t)
@@ -617,17 +623,17 @@
                       (action ,(string-append "/grocery/shops/" id "/delete"))
                       (class "inline rm")
                       (data-confirm "Diesen Laden und seine Listen löschen?"))
-                   (button (@ (class "linkish") (title "löschen")) "×")))))
+                   (button (@ (type "submit") (class "icon-btn danger") (title "Löschen") (aria-label "Löschen")) "×")))))
 
     (define (render-shops req auth cfg)
       (let* ((shops (list-shops cfg))
-             (body `((header (@ (class "feeds-head"))
+             (body `((header (@ (class "page-head"))
                              (h1 "Läden")
-                             (a (@ (class "admin-link") (href "/grocery"))
-                                ,(raw "← zurück")))
+                             (a (@ (class "back") (href "/grocery"))
+                                "← Einkauf"))
                      (form (@ (method "post")
                               (action "/grocery/shops")
-                              (class "grocery-new"))
+                              (class "toolbar grow"))
                            (input (@ (type "text")
                                      (name "name")
                                      (required #t)
@@ -648,21 +654,22 @@
         `(li (@ (data-item-id ,iid))
              (button (@ (type "button")
                         (class "drag-handle")
+                        (title "Ziehen zum Umsortieren")
                         (aria-label "Ziehen zum Umsortieren"))
                      "⠿")
              (span (@ (class "name")) ,name)
              (form (@ (method "post")
                       (action ,(string-append base "/up"))
                       (class "inline no-drag"))
-                   (button (@ (class "linkish") (title "nach oben")) "↑"))
+                   (button (@ (type "submit") (class "icon-btn") (title "Nach oben") (aria-label "Nach oben")) "↑"))
              (form (@ (method "post")
                       (action ,(string-append base "/down"))
                       (class "inline no-drag"))
-                   (button (@ (class "linkish") (title "nach unten")) "↓"))
+                   (button (@ (type "submit") (class "icon-btn") (title "Nach unten") (aria-label "Nach unten")) "↓"))
              (form (@ (method "post")
                       (action ,(string-append base "/remove"))
                       (class "inline rm"))
-                   (button (@ (class "linkish") (title "entfernen")) "×")))))
+                   (button (@ (type "submit") (class "icon-btn danger") (title "Entfernen") (aria-label "Entfernen")) "×")))))
 
     (define (shop-available-row-sxml sid i)
       (let ((iid (row-field i "id"))
@@ -682,18 +689,18 @@
                            (others (items-not-in-shop cfg shop-id))
                            (sid (number->string shop-id))
                            (body `((header
-                                    (@ (class "feeds-head"))
+                                    (@ (class "page-head"))
                                     (h1 ,(row-field s "name"))
                                     " "
-                                    (a (@ (class "admin-link")
+                                    (a (@ (class "back")
                                           (href "/grocery/shops"))
-                                       ,(raw "← Läden")))
+                                       "← Läden"))
                                    (form
                                     (@ (method "post")
                                        (action
                                         ,(string-append "/grocery/shops/" sid
                                                         "/rename"))
-                                       (class "grocery-new"))
+                                       (class "toolbar grow"))
                                     (input
                                      (@ (type "text")
                                         (name "name")
@@ -764,14 +771,14 @@
                                (name (string-trim-both
                                       (form-ref form "name" ""))))
                           (unless (string=? name "") (create-item! cfg name))
-                          (redirect "/grocery/items")))))
+                          (redirect (flash-url "/grocery/items" "added"))))))
 
       (router-add! router "POST" "/grocery/items/:id/delete"
         (require-auth auth
                       (lambda (req params)
                         (let ((id (string->number (params-ref params "id"))))
                           (when id (delete-item! cfg id))
-                          (redirect "/grocery/items")))))
+                          (redirect (flash-url "/grocery/items" "deleted"))))))
 
       ;; -- shops admin --
       (router-add! router "GET" "/grocery/shops"
@@ -784,14 +791,14 @@
                                (name (string-trim-both
                                       (form-ref form "name" ""))))
                           (unless (string=? name "") (create-shop! cfg name))
-                          (redirect "/grocery/shops")))))
+                          (redirect (flash-url "/grocery/shops" "added"))))))
 
       (router-add! router "POST" "/grocery/shops/:id/delete"
         (require-auth auth
                       (lambda (req params)
                         (let ((id (string->number (params-ref params "id"))))
                           (when id (delete-shop! cfg id))
-                          (redirect "/grocery/shops")))))
+                          (redirect (flash-url "/grocery/shops" "deleted"))))))
 
       (router-add! router "POST" "/grocery/shops/:id/rename"
         (require-auth auth
@@ -802,8 +809,8 @@
                                       (form-ref form "name" ""))))
                           (when (and id (not (string=? name "")))
                             (rename-shop! cfg id name))
-                          (redirect (string-append "/grocery/shops/"
-                                                   (number->string id)))))))
+                          (redirect (flash-url (string-append "/grocery/shops/"
+                                                   (number->string id)) "renamed"))))))
 
       ;; -- shop order --
       (router-add! router "GET" "/grocery/shops/:id"
@@ -897,15 +904,15 @@
                       (lambda (req params)
                         (let ((id (string->number (params-ref params "id"))))
                           (when id (delete-list! cfg id))
-                          (redirect "/grocery")))))
+                          (redirect (flash-url "/grocery" "deleted"))))))
 
       (router-add! router "POST" "/grocery/lists/:id/clear-bought"
         (require-auth auth
                       (lambda (req params)
                         (let ((id (string->number (params-ref params "id"))))
                           (when id (clear-bought! cfg id))
-                          (redirect (string-append "/grocery/lists/"
-                                                   (number->string id)))))))
+                          (redirect (flash-url (string-append "/grocery/lists/"
+                                                   (number->string id)) "cleared"))))))
 
       (router-add! router "POST" "/grocery/lists/:id/add/:item_id"
         (require-auth auth

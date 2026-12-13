@@ -1,5 +1,6 @@
 (define-library (dabsite shortener)
   (import (scheme base)
+          (scheme cxr)
           (srfi 13)
           (scm crypto)
           (scm database postgres)
@@ -145,26 +146,33 @@
                                                   "/delete"))
                           (class "inline")
                           (data-confirm "Diesen Kurzlink löschen?"))
-                       (button (@ (class "linkish danger")) "löschen"))))))
+                       (button (@ (class "linkish danger")) "Löschen"))))))
 
+    ;; opt: an error message and the values sent, (target code note),
+    ;; after a submission that was not accepted.
     (define (render-admin req auth cfg . opt)
       (let* ((entries (list-codes cfg))
              (msg (and (pair? opt) (car opt)))
-             (body `(,@(if msg `((p (@ (class "hint")) ,msg)) '())
+             (vals (if (and (pair? opt) (pair? (cdr opt)))
+                       (cadr opt)
+                       '("" "" "")))
+             (body `(,@(if msg `((p (@ (class "error box")) ,msg)) '())
                      (form (@ (method "post")
                               (action "/shortener")
-                              (class "feed-new"))
+                              (class "panel"))
                            (h2 "Neuer Kurzlink")
                            (label "Ziel-URL "
                                   (input
                                    (@ (type "url")
                                       (name "target")
+                                      (value ,(car vals))
                                       (required #t)
                                       (placeholder "https://example.com/"))))
                            (label "Code (freiwillig) "
                                   (input
                                    (@ (type "text")
                                       (name "code")
+                                      (value ,(cadr vals))
                                       (pattern "[A-Za-z0-9_-]{1,32}")
                                       (placeholder
                                        "sonst automatisch: 6 Zeichen"))))
@@ -172,21 +180,22 @@
                                   (input
                                    (@ (type "text")
                                       (name "note")
+                                      (value ,(caddr vals))
                                       (placeholder "wofür?"))))
                            (button (@ (type "submit")) "Hinzufügen"))
-                     (table (@ (class "feed-table mobile-cards links-list"))
+                     (table (@ (class "data mobile-cards links-list"))
                             (thead (tr (th "Code")
                                        (th "Kurz-URL")
                                        (th "Ziel")
                                        (th "Notiz")
                                        (th "Aufrufe")
-                                       (th "erstellt")
+                                       (th "Erstellt")
                                        (th)))
                             (tbody ,@(map short-row-sxml entries))))))
         (html-response (render-page req auth
                                     '((title . "Kurzlinks")
                                       (active . shortener)
-                                      (body-class . "feeds-page"))
+                                      (body-class . "wide links-page"))
                                     (html->string body)))))
 
     ;; ----- routes -----
@@ -222,16 +231,17 @@
                                         (form-ref form "target" "")))
                                (note (string-trim-both
                                       (form-ref form "note" "")))
-                               (user-code? (not (string=? raw ""))))
+                               (user-code? (not (string=? raw "")))
+                               (retry (lambda (msg)
+                                        (render-admin req auth cfg msg
+                                                      (list target raw
+                                                            note)))))
                           (cond ((string=? target "")
-                                 (render-error 400
-                                               "Eine Ziel-URL ist nötig."))
+                                 (retry "Eine Ziel-URL ist nötig."))
                                 ((not (valid-target? target))
-                                 (render-error 400
-                                               "Das Ziel muss eine http(s)-URL sein."))
+                                 (retry "Das Ziel muss eine http(s)-URL sein."))
                                 ((and user-code? (not (valid-code? raw)))
-                                 (render-error 400
-                                               "Der Code darf nur A-Z, a-z, 0-9, - und _ enthalten (1-32 Zeichen)."))
+                                 (retry "Der Code darf nur A-Z, a-z, 0-9, - und _ enthalten (1–32 Zeichen)."))
                                 (else (let
                                           ((code
                                             (if user-code?
@@ -240,10 +250,7 @@
                                         (cond
                                          ((and user-code?
                                                (code-exists? cfg code))
-                                          (render-admin
-                                           req
-                                           auth
-                                           cfg
+                                          (retry
                                            (string-append "Der Code «" code
                                                           "» ist schon vergeben.")))
                                          (else
@@ -251,7 +258,7 @@
                                           (make-http-response
                                            302
                                            (list
-                                            (cons "Location" "/shortener"))
+                                            (cons "Location" (flash-url "/shortener" "added")))
                                            ""))))))))))
 
       (router-add! router "POST" "/shortener/:code/delete"
@@ -262,5 +269,5 @@
                             (delete-code! cfg code))
                           (make-http-response
                            302
-                           (list (cons "Location" "/shortener"))
+                           (list (cons "Location" (flash-url "/shortener" "deleted")))
                            ""))))))))

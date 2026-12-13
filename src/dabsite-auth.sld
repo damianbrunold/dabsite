@@ -14,6 +14,7 @@
           install-auth-routes!
           login-cookie
           make-auth
+          page-head-sxml
           require-auth
           set-site-lang!
           set-static-dir!
@@ -38,6 +39,23 @@
     (define (static-url rel) (%static-url rel))
 
     ;; auth holds the session cookie config and the passphrase hash.
+;; The <head> every page shares, the login and error pages included:
+    ;; viewport, favicon, theme.js (before paint, so the chosen theme
+    ;; applies at once), stylesheet and the deferred site.js. Lives here
+    ;; rather than in (dabsite views) because the login page needs it and
+    ;; views imports this library.
+    (define (page-head-sxml title)
+      `(head
+        (meta (@ (charset "utf-8")))
+        (meta (@ (name "viewport")
+                 (content "width=device-width, initial-scale=1")))
+        (title ,title)
+        (link (@ (rel "icon") (type "image/png")
+                 (href ,(static-url "icon.png"))))
+        (script (@ (src ,(static-url "theme.js"))))
+        (link (@ (rel "stylesheet") (href ,(static-url "site.css"))))
+        (script (@ (src ,(static-url "site.js")) (defer #t)))))
+
     (define-record-type auth
       (make-auth-record session passphrase-hash)
       auth?
@@ -91,11 +109,7 @@
 
     (define (login-page-html error?)
       (html->string (html5 `(@ (lang ,(site-lang)))
-                           `(head (meta (@ (charset "utf-8")))
-                                  (title "Anmelden")
-                                  (link
-                                   (@ (rel "stylesheet")
-                                      (href ,(static-url "site.css")))))
+                           (page-head-sxml "Anmelden")
                            `(body (main
                                    (@ (class "login"))
                                    (h1 "Anmelden")

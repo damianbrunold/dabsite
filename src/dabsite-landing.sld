@@ -1,5 +1,6 @@
 (define-library (dabsite landing)
   (import (scheme base)
+          (scheme cxr)
           (srfi 13)
           (scm database postgres)
           (scm html builder)
@@ -105,7 +106,7 @@
               (else (let* ((title (page-field page "title"))
                            (html (cached-or-render cfg page))
                            (body `(article
-                                   (@ (class "page"))
+                                   (@ (class "prose page"))
                                    ,(raw html)
                                    ,@(if
                                       (authed? auth req)
@@ -129,13 +130,21 @@
                                             (cons 'lang "de"))
                                       (html->string body))))))))
 
-    (define (render-edit-view req auth cfg slug)
+    ;; retry: #f, or (title format source error) to show the editor again
+    ;; with what was sent and why it was not saved.
+    (define (render-edit-view req auth cfg slug . retry)
       (let* ((existing (page-by-slug cfg slug))
-             (title (if existing
-                        (page-field existing "title")
-                        (if (string=? slug "home") "Damian Brunold" slug)))
-             (format (if existing (page-field existing "format") "markdown"))
-             (source (if existing (page-field existing "source") ""))
+             (retry (and (pair? retry) (car retry)))
+             (title (cond (retry (car retry))
+                          (existing (page-field existing "title"))
+                          ((string=? slug "home") "Damian Brunold")
+                          (else slug)))
+             (format (cond (retry (cadr retry))
+                           (existing (page-field existing "format"))
+                           (else "markdown")))
+             (source (cond (retry (caddr retry))
+                           (existing (page-field existing "source"))
+                           (else "")))
              (cancel-href (if (string=? slug "home")
                               "/"
                               (string-append "/p/" slug)))
@@ -149,6 +158,10 @@
                               (data-editor-saved ,cancel-href))
                            (div (@ (class "editor-bar"))
                                 (h1 ,slug)
+                                ,@(if retry
+                                      `((p (@ (class "error"))
+                                           ,(cadddr retry)))
+                                      '())
                                 (input (@ (type "text")
                                           (name "title")
                                           (value ,title)
@@ -210,7 +223,7 @@
                       ,updated))
              " "
              (a (@ (class "linkish") (href ,(string-append "/edit/" slug)))
-                "bearbeiten")
+                "Bearbeiten")
              ,@(if (string=? slug "home")
                    '()
                    `(" "
@@ -220,15 +233,22 @@
                               (class "inline")
                               (data-confirm "Diese Seite löschen?"))
                            (button (@ (class "linkish danger"))
-                                   "löschen")))))))
+                                   "Löschen")))))))
 
-    (define (render-index req auth cfg)
+    ;; retry: #f, or (slug error) after a slug that was not accepted.
+    (define (render-index req auth cfg . retry)
       (let* ((rows (list-pages cfg))
-             (body `((form (@ (method "post")
+             (retry (and (pair? retry) (car retry)))
+             (body `(,@(if retry
+                           `((p (@ (class "error box")) ,(cadr retry)))
+                           '())
+                     (form (@ (method "post")
                               (action "/pages")
-                              (class "grocery-new"))
+                              (class "toolbar grow"))
                            (input (@ (type "text")
                                      (name "slug")
+                                     (value ,(if retry (car retry) ""))
+                                     (aria-label "Kürzel der neuen Seite")
                                      (required #t)
                                      (maxlength "40")
                                      (pattern "[a-z0-9_-]+")
@@ -237,7 +257,7 @@
                            (button (@ (type "submit")) "Erstellen / öffnen"))
                      ,(cond ((null? rows)
                              `(p (@ (class "empty")) "Noch keine Seiten."))
-                            (else `(ul (@ (class "grocery-lists"))
+                            (else `(ul (@ (class "link-rows"))
                                        ,@(map page-row-sxml rows)))))))
         (html-response (render-page req auth
                                     '((title . "Seiten") (active . pages))
@@ -255,16 +275,18 @@
              (source (form-ref form "source" "")))
         (if (or (not (non-empty-trimmed? slug))
                 (not (non-empty-trimmed? title)))
-            (render-error 400 "Kürzel und Titel sind nötig.")
+            (render-edit-view req auth cfg slug
+                              (list title format source
+                                    "Bitte einen Titel angeben."))
             (begin
               (save-page! cfg slug title format source)
               (make-http-response 302
                                   (list
                                    (cons
                                     "Location"
-                                    (if (string=? slug "home")
+                                    (flash-url (if (string=? slug "home")
                                         "/"
-                                        (string-append "/p/" slug))))
+                                        (string-append "/p/" slug)) "saved")))
                                   "")))))
 
     ;; --- route registration ---
@@ -308,8 +330,9 @@
                                (slug (string-trim-both
                                       (form-ref form "slug" ""))))
                           (cond ((not (valid-slug? slug))
-                                 (render-error 400
-                                               "Das Kürzel darf nur a-z, 0-9, - und _ enthalten (1-40 Zeichen)."))
+                                 (render-index req auth cfg
+                                               (list slug
+                                                     "Das Kürzel darf nur a-z, 0-9, - und _ enthalten (1–40 Zeichen).")))
                                 (else (make-http-response
                                        302
                                        (list
@@ -329,5 +352,5 @@
                                 (else (delete-page! cfg slug)
                                       (make-http-response
                                        302
-                                       (list (cons "Location" "/pages"))
+                                       (list (cons "Location" (flash-url "/pages" "deleted")))
                                        ""))))))))))

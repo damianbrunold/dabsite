@@ -13,7 +13,6 @@
           (dabsite views))
   (export install-events-routes!
           ;; helpers shared with calendar overlay
-          event-kind-colour
           event-kind-label
           events-for-date-range
           format-event-label)
@@ -23,20 +22,21 @@
     ;; Kinds
     ;; ============================================================
     ;;
-    ;; Each kind: (key  label  colour  value-mode)
+    ;; Each kind: (key  label  value-mode)
     ;; value-mode: 'indicator | 'bp | 'weight
-    ;; The colour is used both for the calendar overlay swatch and
-    ;; the chart strokes on the report page.
+    ;; Each kind's colour (tap buttons, swatches, calendar overlay, the
+    ;; report chart) is the class ev-k-<key> in site.css, with a light
+    ;; and a dark variant.
 
     (define event-kinds
-      '(("training" "Training" "#2e7d32" indicator)
-        ("joggen" "Joggen" "#1565c0" indicator)
-        ("wandern" "Wandern" "#6d4c41" indicator)
-        ("spazieren" "Spazieren" "#558b2f" indicator)
-        ("migraene" "Migräne" "#c62828" indicator)
-        ("kirche" "Kirche" "#5e35b1" indicator)
-        ("blutdruck" "Blutdruck" "#7b1fa2" bp)
-        ("gewicht" "Gewicht" "#ef6c00" weight)))
+      '(("training" "Training" indicator)
+        ("joggen" "Joggen" indicator)
+        ("wandern" "Wandern" indicator)
+        ("spazieren" "Spazieren" indicator)
+        ("migraene" "Migräne" indicator)
+        ("kirche" "Kirche" indicator)
+        ("blutdruck" "Blutdruck" bp)
+        ("gewicht" "Gewicht" weight)))
 
     (define (kind-row key)
       (find (lambda (r) (string=? (car r) key)) event-kinds))
@@ -44,11 +44,8 @@
     (define (event-kind-label key)
       (let ((r (kind-row key))) (if r (cadr r) key)))
 
-    (define (event-kind-colour key)
-      (let ((r (kind-row key))) (if r (caddr r) "#888")))
-
     (define (event-kind-mode key)
-      (let ((r (kind-row key))) (if r (cadddr r) 'indicator)))
+      (let ((r (kind-row key))) (if r (caddr r) 'indicator)))
 
     (define (valid-kind? key) (and (kind-row key) #t))
 
@@ -353,24 +350,24 @@
                           (action ,(string-append "/events/" id "/delete"))
                           (class "inline")
                           (data-confirm "Diesen Eintrag löschen?"))
-                       (button (@ (class "linkish danger")) "löschen"))))))
+                       (button (@ (class "linkish danger")) "Löschen"))))))
 
     (define (recent-list-sxml events)
       (cond ((null? events) `(p (@ (class "empty")) "Noch nichts erfasst."))
-            (else `(table (@ (class "ev-recent mobile-cards"))
-                          (thead (tr (th "wann") (th "Art") (th "Wert") (th)))
+            (else `(table (@ (class "data ev-recent mobile-cards"))
+                          (thead (tr (th "Wann") (th "Art") (th "Wert") (th)))
                           (tbody ,@(map event-row-sxml events))))))
 
     (define (render-main req auth cfg)
       (let* ((events (recent-events cfg 50))
-             (indicators (filter (lambda (k) (eq? (cadddr k) 'indicator))
+             (indicators (filter (lambda (k) (eq? (caddr k) 'indicator))
                                  event-kinds))
-             (body `((header (@ (class "feeds-head"))
-                             (a (@ (class "admin-link")
+             (body `((header (@ (class "page-head"))
+                             (a (@ (class "sublink")
                                    (href "/events/report?kind=blutdruck"))
                                 "Blutdruck-Bericht")
                              " "
-                             (a (@ (class "admin-link")
+                             (a (@ (class "sublink")
                                    (href "/events/report?kind=gewicht"))
                                 "Gewichts-Bericht"))
                      (section (@ (class "ev-quickbar"))
@@ -402,7 +399,7 @@
         (if (pair? rs) (vector-ref (car rs) 0) "")))
 
     (define (chart-svg series x-count colour width height)
-      ;; series: list of (label colour values), values is list of
+      ;; series: list of (label class values), values is list of
       ;; numbers (#f for gaps). Renders a single SVG with all series.
       (let* ((w width)
              (h height)
@@ -426,7 +423,13 @@
         (define (y-at v)
           (+ pad-t (- inner-h (* inner-h (/ (- v ymin-p) yspan)))))
         (define (num->str n)
-          (let* ((r (* (round (* n 10)) 0.1))) (number->string r)))
+          ;; one decimal at most: 120.6, 64, not 120.60000000000001
+          (let* ((t (exact (round (* n 10))))
+                 (r (/ t 10)))
+            (if (integer? r)
+                (number->string r)
+                (string-append (number->string (quotient t 10)) "."
+                               (number->string (abs (remainder t 10)))))))
         (define (path-of values)
           (let loop ((i 0) (vs values) (started? #f) (out '()))
             (cond ((null? vs) (string-join (reverse out) " "))
@@ -438,7 +441,7 @@
                                 (cdr vs)
                                 #t
                                 (cons (string-append cmd xs "," ys) out)))))))
-        (define (points-of values colour)
+        (define (points-of values cls)
           (let loop ((i 0) (vs values) (out '()))
             (cond ((null? vs) (reverse out))
                   ((not (car vs)) (loop (+ i 1) (cdr vs) out))
@@ -448,7 +451,7 @@
                                       (@ (cx ,(num->str (x-at i)))
                                          (cy ,(num->str (y-at (car vs))))
                                          (r "2.5")
-                                         (fill ,colour)))
+                                         (class ,cls)))
                                     out))))))
         `(svg (@ (class "ev-chart")
                  (viewBox ,(string-append "0 0 "
@@ -456,7 +459,6 @@
                                           " "
                                           (number->string h)))
                  (width "100%")
-                 (preserveAspectRatio "none")
                  (xmlns "http://www.w3.org/2000/svg"))
               ;; axes
               (line (@ (x1 ,(num->str pad-l))
@@ -484,14 +486,12 @@
                     ,(num->str ymin-p))
               ;; series paths + points
               ,@(append-map (lambda (s)
-                              (let ((col (cadr s))
+                              (let ((cls (string-append "series " (cadr s)))
                                     (values (caddr s)))
                                 (cons `(path
                                         (@ (d ,(path-of values))
-                                           (fill "none")
-                                           (stroke ,col)
-                                           (stroke-width "1.5")))
-                                      (points-of values col))))
+                                           (class ,cls)))
+                                      (points-of values cls))))
                             series))))
 
     (define (running-average values window)
@@ -548,13 +548,13 @@
              (daily (one-per-day rows kind))
              (mode (event-kind-mode kind))
              (avg-w (max 0 (or avg-window 0)))
-             (body `((header (@ (class "feeds-head"))
+             (body `((header (@ (class "page-head"))
                              (h1 ,(report-title kind))
-                             (a (@ (class "admin-link") (href "/events"))
-                                ,(raw "← Ereignisse")))
+                             (a (@ (class "back") (href "/events"))
+                                "← Ereignisse"))
                      (form (@ (method "get")
                               (action "/events/report")
-                              (class "feed-filters"))
+                              (class "toolbar"))
                            (input (@ (type "hidden")
                                      (name "kind")
                                      (value ,kind)))
@@ -590,7 +590,7 @@
                                       (step "1")
                                       (value ,(number->string avg-w))
                                       (placeholder "0"))))
-                           (button (@ (type "submit")) "Anwenden"))
+                           (button (@ (type "submit")) "Übernehmen"))
                      ,(cond ((null? daily)
                              `(p (@ (class "empty"))
                                  "Keine Daten im Zeitraum."))
@@ -601,7 +601,7 @@
 
     (define (report-graph-sxml daily mode kind avg-w)
       (let* ((n (length daily))
-             (col (event-kind-colour kind))
+             (col (string-append "ev-k-" kind))
              (xlabs (map (lambda (p) (row-field (cdr p) "day_disp")) daily))
              (series (case mode
                        ((bp)
@@ -609,28 +609,28 @@
                               (dia (extract-numbers daily "v2"))
                               (pul (extract-numbers daily "v3")))
                           (let
-                              ((base (list (list "Systolisch" "#c62828" sys)
-                                           (list "Diastolisch" "#1565c0" dia)
-                                           (list "Puls" "#6a1b9a" pul))))
+                              ((base (list (list "Systolisch" "s-red" sys)
+                                           (list "Diastolisch" "s-blue" dia)
+                                           (list "Puls" "s-purple" pul))))
                             (cond ((> avg-w 1)
                                    (append
                                     base
                                     (list
-                                     (list "Ø systolisch" "#c6282880"
+                                     (list "Ø Systolisch" "s-red avg"
                                            (running-average sys avg-w))
-                                     (list "Ø diastolisch" "#1565c080"
+                                     (list "Ø Diastolisch" "s-blue avg"
                                            (running-average dia avg-w))
-                                     (list "Ø Puls" "#6a1b9a80"
+                                     (list "Ø Puls" "s-purple avg"
                                            (running-average pul avg-w)))))
                                   (else base)))))
                        ((weight)
                         (let ((w (extract-numbers daily "v1")))
                           (cond ((> avg-w 1)
-                                 (list (list "kg" col w)
-                                       (list "Ø"
-                                             (string-append col "80")
+                                 (list (list "Gewicht (kg)" col w)
+                                       (list "Ø Gewicht"
+                                             (string-append col " avg")
                                              (running-average w avg-w))))
-                                (else (list (list "kg" col w))))))
+                                (else (list (list "Gewicht (kg)" col w))))))
                        (else '())))
              (legend `(ul (@ (class "ev-legend"))
                           ,@(map (lambda (s)
@@ -644,7 +644,8 @@
                                       (rect
                                        (@ (width "10")
                                           (height "10")
-                                          (fill ,(cadr s)))))
+                                          (class ,(string-append "series "
+                                                                 (cadr s))))))
                                      " "
                                      ,(car s)))
                                  series))))
@@ -659,7 +660,7 @@
     (define (report-table-sxml daily mode all-rows)
       (case mode
         ((bp)
-         `(table (@ (class "ev-report mobile-cards"))
+         `(table (@ (class "data ev-report mobile-cards"))
                  (thead (tr (th "Tag")
                             (th "Systolisch")
                             (th "Diastolisch")
@@ -672,7 +673,7 @@
                                         (td ,(row-field r "v3")))))
                                daily))))
         ((weight)
-         `(table (@ (class "ev-report mobile-cards"))
+         `(table (@ (class "data ev-report mobile-cards"))
                  (thead (tr (th "Tag") (th "kg")))
                  (tbody ,@(map (lambda (p)
                                  (let ((r (cdr p)))
@@ -719,7 +720,7 @@
                                           ((indicator)
                                            (insert-event! cfg kind when-s #f
                                                           #f #f notes)
-                                           (redirect-to "/events"))
+                                           (redirect-to (flash-url "/events" "recorded")))
                                           ((bp)
                                            (let
                                                ((sys (parse-systolic v1-raw))
@@ -742,7 +743,7 @@
                                                               dia
                                                               (or pul #f)
                                                               notes)
-                                               (redirect-to "/events")))))
+                                               (redirect-to (flash-url "/events" "recorded"))))))
                                           ((weight)
                                            (let ((w (parse-weight v1-raw)))
                                              (cond
@@ -760,7 +761,7 @@
                       (lambda (req params)
                         (let ((id (string->number (params-ref params "id"))))
                           (when id (delete-event! cfg id))
-                          (redirect-to "/events")))))
+                          (redirect-to (flash-url "/events" "deleted"))))))
 
       (router-add! router "GET" "/events/report"
         (require-auth auth
