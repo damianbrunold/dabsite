@@ -5,16 +5,16 @@
           (except (srfi 1) delete!)
           (srfi 13)
           (srfi 18)
+          (scm crypto)
           (scm database postgres)
           (scm datetime)
           (scm duration)
           (scm html)
-          (scm html builder)
           (scm log)
           (scm net http client)
           (scm net http forms)
           (scm net http request)
-          (except (scm net http response) html-response)
+          (scm net http response)
           (scm net http route)
           (scm uri)
           (dabsite auth)
@@ -377,26 +377,6 @@
 
     ;; --- manual pin entry ---------------------------------------------
 
-    (define (random-token n)
-      ;; Used to synthesize a guid for manually added pins. n must be a
-      ;; small positive integer; the result is a hex-ish string of
-      ;; length 2n.
-      (let ((out (open-output-string)))
-        (let loop ((i 0))
-          (cond ((= i n) (get-output-string out))
-                (else (let
-                          ((b (modulo (*
-                                       (+ i 1)
-                                       (exact
-                                        (round (* (current-second) 1000000))))
-                                      65536)))
-                        (write-string (string-append
-                                       (number->string (quotient b 256) 16)
-                                       "-"
-                                       (number->string (modulo b 256) 16))
-                                      out)
-                        (loop (+ i 1))))))))
-
     (define (add-manual-pin! cfg link title category label summary)
       ;; Returns #t on success. Stores a manual entry that's already
       ;; marked read and pinned, with a synthetic guid so the
@@ -409,7 +389,7 @@
                            " manual_category, manual_label, "
                            " read_at, pinned_at) "
                            "VALUES (NULL, $1, $2, $3, $4, $5, $6, now(), now())")
-            (list (string-append "manual:" (random-token 8))
+            (list (string-append "manual:" (bytevector->hex (random-bytes 8)))
                   title
                   link
                   summary
@@ -649,7 +629,8 @@
                                     (or (assoc-val e "title") ""))
                                    ", "
                                    (pg-quote-literal
-                                    (or (assoc-val e "link") ""))
+                                    (let ((l (assoc-val e "link")))
+                                      (if (web-url? l) l "")))
                                    ", "
                                    (pg-quote-literal
                                     (or (assoc-val e "summary") ""))
@@ -853,7 +834,7 @@
              (cat (row-field row "category"))
              (title (row-field row "title"))
              (link (row-field row "link"))
-             (sumr (strip-html-tags (row-field row "summary")))
+             (sumr (html-unescape (strip-html-tags (row-field row "summary"))))
              (pub (row-field row "published"))
              (read (row-field row "read"))
              (read? (string=? read "yes"))
@@ -917,7 +898,8 @@
                                                  (else "Merken"))))
                            ,(if pinned? "📌" "☆")))
              (a (@ (class "entry-link")
-                   (href ,link)
+                   ;; only http(s): a feed could carry javascript: links
+                   (href ,(if (web-url? link) link "#"))
                    (target "_blank")
                    (rel "noopener")
                    (title ,tip))
@@ -1137,7 +1119,7 @@
                                        (category
                                         "wide feeds-page feeds-page-single")
                                        (else "wide feeds-page"))))
-                                    (html->string body)))))
+                                    body))))
 
     ;; --- pinned view ---------------------------------------------------
 
@@ -1156,14 +1138,8 @@
 
     (define (pinned-url . kvs)
       ;; kvs: list of (key . value) pairs. Empty/missing values are omitted.
-      (let* ((parts (filter-map (lambda (kv)
-                                  (and (non-empty-string? (cdr kv))
-                                       (string-append
-                                        (percent-encode (car kv))
-                                        "="
-                                        (percent-encode (cdr kv)))))
-                                kvs))
-             (qs (string-join parts "&")))
+      (let ((qs (alist->query-string
+                 (filter (lambda (kv) (non-empty-string? (cdr kv))) kvs))))
         (if (string=? qs "") pinned-base (string-append pinned-base "?" qs))))
 
     (define (pinned-page-url q category feed-id since until stale-only?)
@@ -1386,7 +1362,7 @@
                                     '((title . "Gemerkt")
                                       (active . feeds)
                                       (body-class . "wide feeds-page pinned-page"))
-                                    (html->string body)))))
+                                    body))))
 
     ;; A <form> may not sit between <tr> and <td>: the form lives in the
     ;; last cell and the number input joins it through its form attribute.
@@ -1595,18 +1571,11 @@
                                     '((title . "Feed-Verwaltung")
                                       (active . feeds)
                                       (body-class . "wide feeds-admin"))
-                                    (html->string body)))))
+                                    body))))
 
     ;; ==============================================================
     ;; Routes
     ;; ==============================================================
-
-    (define (param-or req params name default)
-      ;; url-query-params already percent-decodes values (route lib).
-      (let* ((q (url-query-params (http-request-url req)))
-             (p (assoc name q)))
-        (cond ((and p (string? (cdr p))) (cdr p))
-              (else default))))
 
     (define (install-feed-routes! router cfg auth)
       ;; Pin/unpin forms on the pinned view include a "return" hidden
@@ -1636,9 +1605,9 @@
       (router-add! router "GET" "/feeds"
         (require-auth auth
                       (lambda (req params)
-                        (let* ((q (param-or req params "q" ""))
-                               (cat (param-or req params "cat" ""))
-                               (all (param-or req params "all" "")))
+                        (let* ((q (param-or req "q" ""))
+                               (cat (param-or req "cat" ""))
+                               (all (param-or req "all" "")))
                           (render-feeds-page req auth cfg
                                              (non-empty-or-false q)
                                              (non-empty-or-false cat)
@@ -1649,22 +1618,15 @@
                       (lambda (req params)
                         (let ((id (string->number (params-ref params "id"))))
                           (when id (mark-entry-read! cfg id))
-                          (make-http-response
-                           302
-                           (list (cons "Location" "/feeds"))
-                           "")))))
+                          (http-see-other "/feeds")))))
 
       (router-add! router "POST" "/feeds/entry/:id/unread"
         (require-auth auth
                       (lambda (req params)
                         (let ((id (string->number (params-ref params "id"))))
                           (when id (mark-entry-unread! cfg id))
-                          (make-http-response
-                           302
-                           (list (cons "Location"
-                                       (safe-return (http-request-form req)
-                                                    "/feeds?all=1")))
-                           "")))))
+                          (http-see-other (safe-return (http-request-form req)
+                                                    "/feeds?all=1"))))))
 
       (router-add! router "POST" "/feeds/mark-all-read"
         (require-auth auth
@@ -1675,10 +1637,7 @@
                           ;; Always redirect to the unfiltered view: the category the
                           ;; user just emptied has nothing left to show, so keeping
                           ;; the filter would land them on an empty page.
-                          (make-http-response
-                           302
-                           (list (cons "Location" (flash-url "/feeds" "marked-read")))
-                           "")))))
+                          (http-see-other (flash-url "/feeds" "marked-read"))))))
 
       (router-add! router "POST" "/feeds/mark-older"
         (require-auth auth
@@ -1693,29 +1652,25 @@
                             (mark-older-than! cfg
                                               (non-empty-or-false cat)
                                               days))
-                          (make-http-response
-                           302
-                           (list (cons "Location"
-                                       (flash-url (cond
+                          (http-see-other (flash-url (cond
                                         ((string=? cat "") "/feeds")
                                         (else
                                          (string-append
                                           "/feeds?cat="
-                                          (percent-encode cat)))) "marked-read")))
-                           "")))))
+                                          (percent-encode cat)))) "marked-read"))))))
 
       ;; --- pinned routes ---------------------------------------------
 
       (router-add! router "GET" "/feeds/pinned"
         (require-auth auth
                       (lambda (req params)
-                        (let* ((q (param-or req params "q" ""))
-                               (cat (param-or req params "cat" ""))
-                               (feed (param-or req params "feed" ""))
-                               (since (param-or req params "since" ""))
-                               (until (param-or req params "until" ""))
-                               (stale (param-or req params "stale" ""))
-                               (msg (param-or req params "msg" "")))
+                        (let* ((q (param-or req "q" ""))
+                               (cat (param-or req "cat" ""))
+                               (feed (param-or req "feed" ""))
+                               (since (param-or req "since" ""))
+                               (until (param-or req "until" ""))
+                               (stale (param-or req "stale" ""))
+                               (msg (param-or req "msg" "")))
                           (render-pinned-page
                            req
                            auth
@@ -1737,11 +1692,7 @@
                         (let ((id (string->number (params-ref params "id")))
                               (form (http-request-form req)))
                           (when id (pin-entry! cfg id))
-                          (make-http-response
-                           302
-                           (list (cons "Location"
-                                       (safe-return form "/feeds")))
-                           "")))))
+                          (http-see-other (safe-return form "/feeds"))))))
 
       (router-add! router "POST" "/feeds/entry/:id/unpin"
         (require-auth auth
@@ -1749,11 +1700,7 @@
                         (let ((id (string->number (params-ref params "id")))
                               (form (http-request-form req)))
                           (when id (unpin-entry! cfg id))
-                          (make-http-response
-                           302
-                           (list (cons "Location"
-                                       (safe-return form "/feeds/pinned")))
-                           "")))))
+                          (http-see-other (safe-return form "/feeds/pinned"))))))
 
       (router-add! router "POST" "/feeds/pinned/add"
         (require-auth auth
@@ -1771,6 +1718,9 @@
                           (cond ((or (string=? link "") (string=? title ""))
                                  (render-error 400
                                                "URL und Titel sind erforderlich."))
+                                ((not (web-url? link))
+                                 (render-error 400
+                                               "Die URL muss mit http:// oder https:// beginnen."))
                                 (else (add-manual-pin!
                                        cfg
                                        link
@@ -1779,20 +1729,13 @@
                                              (else cat))
                                        lbl
                                        summary)
-                                      (make-http-response
-                                       302
-                                       (list
-                                        (cons "Location" (flash-url "/feeds/pinned" "added")))
-                                       "")))))))
+                                      (http-see-other (flash-url "/feeds/pinned" "added"))))))))
 
       (router-add! router "POST" "/feeds/pinned/remove-stale"
         (require-auth auth
                       (lambda (req params)
                         (unpin-stale! cfg)
-                        (make-http-response
-                         302
-                         (list (cons "Location" (flash-url "/feeds/pinned" "removed")))
-                         ""))))
+                        (http-see-other (flash-url "/feeds/pinned" "removed")))))
 
       (router-add! router "POST" "/feeds/pinned/remove-current"
         (require-auth auth
@@ -1816,10 +1759,7 @@
                                      (non-empty-or-false until)
                                      (string=? stale "1"))))
                           (unpin-by-ids! cfg ids)
-                          (make-http-response
-                           302
-                           (list (cons "Location" (flash-url (pinned-redirect form) "removed")))
-                           "")))))
+                          (http-see-other (flash-url (pinned-redirect form) "removed"))))))
 
       (router-add! router "GET" "/feeds/admin"
         (require-auth auth
@@ -1851,15 +1791,15 @@
                           (cond ((or (string=? url "") (string=? title ""))
                                  (render-error 400
                                                "URL und Titel sind erforderlich."))
+                                ((not (public-web-url? url))
+                                 (render-error 400
+                                               "Nur öffentliche http(s)-Adressen, nicht dieser Rechner oder ein privates Netz."))
                                 ((< refresh 30)
                                  (render-error 400
                                                "Das Intervall muss mindestens 30 Sekunden betragen."))
                                 (else (add-feed! cfg url title label cat
                                                  refresh)
-                                      (make-http-response
-                                       302
-                                       (list (cons "Location" (flash-url "/feeds/admin" "added")))
-                                       "")))))))
+                                      (http-see-other (flash-url "/feeds/admin" "added"))))))))
 
       (router-add! router "POST" "/feeds/admin/:id/refresh-interval"
         (require-auth auth
@@ -1870,10 +1810,7 @@
                                (refresh (parse-duration raw)))
                           (cond ((and id refresh (>= refresh 30))
                                  (set-refresh-seconds! cfg id refresh)
-                                 (make-http-response
-                                  302
-                                  (list (cons "Location" (flash-url "/feeds/admin" "saved")))
-                                  ""))
+                                 (http-see-other (flash-url "/feeds/admin" "saved")))
                                 (else (render-error 400
                                                     "Das Intervall muss eine Dauer ≥ 30s sein.")))))))
 
@@ -1890,10 +1827,7 @@
                                                "Name und Reihenfolge sind erforderlich."))
                                 (else (update-category-order! cfg name
                                                               (exact order))
-                                      (make-http-response
-                                       302
-                                       (list (cons "Location" (flash-url "/feeds/admin" "saved")))
-                                       "")))))))
+                                      (http-see-other (flash-url "/feeds/admin" "saved"))))))))
 
       (router-add! router "POST" "/feeds/admin/:id/min-entries"
         (require-auth auth
@@ -1904,10 +1838,7 @@
                                    (form-ref form "min_entries" "0"))))
                           (cond ((and id n (integer? n) (>= n 0))
                                  (set-min-entries! cfg id (exact n))
-                                 (make-http-response
-                                  302
-                                  (list (cons "Location" (flash-url "/feeds/admin" "saved")))
-                                  ""))
+                                 (http-see-other (flash-url "/feeds/admin" "saved")))
                                 (else (render-error 400
                                                     "Die Mindestanzahl muss eine ganze Zahl ≥ 0 sein.")))))))
 
@@ -1925,47 +1856,32 @@
                                           (string=? kind "contains")))
                                  (render-error 400 "Unbekannte Art."))
                                 (else (add-skip-pattern! cfg pat kind)
-                                      (make-http-response
-                                       302
-                                       (list (cons "Location" (flash-url "/feeds/admin" "added")))
-                                       "")))))))
+                                      (http-see-other (flash-url "/feeds/admin" "added"))))))))
 
       (router-add! router "POST" "/feeds/admin/skip-pattern/:id/delete"
         (require-auth auth
                       (lambda (req params)
                         (let ((id (string->number (params-ref params "id"))))
                           (when id (delete-skip-pattern! cfg id))
-                          (make-http-response
-                           302
-                           (list (cons "Location" (flash-url "/feeds/admin" "removed")))
-                           "")))))
+                          (http-see-other (flash-url "/feeds/admin" "removed"))))))
 
       (router-add! router "POST" "/feeds/admin/:id/delete"
         (require-auth auth
                       (lambda (req params)
                         (let ((id (string->number (params-ref params "id"))))
                           (when id (delete-feed! cfg id))
-                          (make-http-response
-                           302
-                           (list (cons "Location" (flash-url "/feeds/admin" "deleted")))
-                           "")))))
+                          (http-see-other (flash-url "/feeds/admin" "deleted"))))))
 
       (router-add! router "POST" "/feeds/admin/:id/toggle"
         (require-auth auth
                       (lambda (req params)
                         (let ((id (string->number (params-ref params "id"))))
                           (when id (toggle-feed! cfg id))
-                          (make-http-response
-                           302
-                           (list (cons "Location" (flash-url "/feeds/admin" "saved")))
-                           "")))))
+                          (http-see-other (flash-url "/feeds/admin" "saved"))))))
 
       (router-add! router "POST" "/feeds/admin/:id/refresh"
         (require-auth auth
                       (lambda (req params)
                         (let ((id (string->number (params-ref params "id"))))
                           (when id (force-refresh! cfg id))
-                          (make-http-response
-                           302
-                           (list (cons "Location" (flash-url "/feeds/admin" "refreshing")))
-                           ""))))))))
+                          (http-see-other (flash-url "/feeds/admin" "refreshing")))))))))

@@ -1,15 +1,14 @@
 ;; Unit tests for (dabsite auth). No DB, no network.
 
 (import (scheme base)
-        (scheme process-context)
         (scm module))
 (module-search-path! (cons "src" (module-search-path)))
 
 (import (srfi 13)
-        (srfi 64)
         (scm crypto)
         (scm crypto password)
         (scm net http request)
+        (scm net http response)
         (scm test)
         (dabsite auth))
 
@@ -82,6 +81,25 @@
     (test-assert "old session after passphrase change"
                  (not (authed? (make-test-auth "new") good)))))
 
-(test-end "auth")
+(test-group "sign out everywhere"
+  (let* ((a (make-test-auth "secret"))
+         (old (request-with (login-cookie a))))
+    (test-assert "valid before" (authed? a old))
+    (auth-set-generation-store! a 1 (lambda () 2))
+    (test-assert "older generation rejected" (not (authed? a old)))
+    (test-assert "new cookie valid" (authed? a (request-with (login-cookie a))))))
 
-(exit (if (= 0 (last-run-failed-tests)) 0 1))
+(test-group "require-auth"
+  (let* ((a (make-test-auth "secret"))
+         (h (require-auth a (lambda (req params)
+                              (make-http-response 200 '() "ok"))))
+         (resp (h (request-with (login-cookie a)) '()))
+         (anon (h (make-http-request "GET" "/notes" '() #f) '())))
+    (test-equal "signed in: handler runs" 200 (http-response-status resp))
+    (test-equal "private, no-cache"
+                (cdr (assoc "Cache-Control" (http-response-headers resp))))
+    (test-assert "fresh session not renewed"
+                 (not (assoc "Set-Cookie" (http-response-headers resp))))
+    (test-equal "anonymous: redirect" 303 (http-response-status anon))))
+
+(test-end "auth")

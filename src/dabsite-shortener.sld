@@ -4,9 +4,8 @@
           (srfi 13)
           (scm crypto)
           (scm database postgres)
-          (scm html builder)
           (scm net http forms)
-          (except (scm net http response) html-response)
+          (scm net http response)
           (scm net http route)
           (dabsite auth)
           (dabsite db)
@@ -53,13 +52,9 @@
                               (char=? c #\_))
                           (loop (+ i 1)))))))))
 
-    (define (valid-target? s)
-      ;; Accept http(s) URLs only — protects against javascript: or data:
-      ;; redirects sneaking in.
-      (or (and (>= (string-length s) 7)
-               (string=? (substring s 0 7) "http://"))
-          (and (>= (string-length s) 8)
-               (string=? (substring s 0 8) "https://"))))
+    ;; http(s) URLs with a host only — no javascript: or data:
+    ;; redirects (web-url? in (dabsite util)).
+    (define (valid-target? s) (web-url? s))
 
     ;; ----- DB ops -----
 
@@ -196,7 +191,7 @@
                                     '((title . "Kurzlinks")
                                       (active . shortener)
                                       (body-class . "wide links-page"))
-                                    (html->string body)))))
+                                    body))))
 
     ;; ----- routes -----
 
@@ -255,11 +250,7 @@
                                                           "» ist schon vergeben.")))
                                          (else
                                           (insert! cfg code target note)
-                                          (make-http-response
-                                           302
-                                           (list
-                                            (cons "Location" (flash-url "/shortener" "added")))
-                                           ""))))))))))
+                                          (http-see-other (flash-url "/shortener" "added")))))))))))
 
       (router-add! router "POST" "/shortener/:code/delete"
         (require-auth auth
@@ -267,7 +258,4 @@
                         (let ((code (params-ref params "code")))
                           (when (and code (valid-code? code))
                             (delete-code! cfg code))
-                          (make-http-response
-                           302
-                           (list (cons "Location" (flash-url "/shortener" "deleted")))
-                           ""))))))))
+                          (http-see-other (flash-url "/shortener" "deleted")))))))))

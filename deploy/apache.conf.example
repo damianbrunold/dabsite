@@ -32,8 +32,15 @@
     # (mod_reqtimeout, enabled by default on Debian).
     RequestReadTimeout header=15-20,MinRate=500 body=30,MinRate=500
 
+    # Request bodies: small everywhere, up to 25 MB for the file upload.
+    LimitRequestBody 4194304
+    <Location "/files">
+        LimitRequestBody 27262976
+    </Location>
+
     # Apache has no per-client rate limit for /login built in; the nginx
-    # example has one. With Apache, throttle failed logins with fail2ban.
+    # example has one. The app caps failed logins site-wide; per client,
+    # throttle with fail2ban.
 
     # Send everything to the scheme app. The app serves its own /static/
     # path, so we don't bypass with an Alias.

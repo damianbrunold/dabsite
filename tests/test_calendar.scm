@@ -1,12 +1,10 @@
 ;; Unit tests for (dabsite calendar) — pure helpers only.
 
 (import (scheme base)
-        (scheme process-context)
         (scm module))
 (module-search-path! (cons "src" (module-search-path)))
 
-(import (srfi 64)
-        (scm test)
+(import (scm test)
         (dabsite calendar))
 
 (test-runner-factory scm-test-runner)
@@ -253,5 +251,3 @@
     (test-equal '((2026 5 17) (2026 5 19) (2026 5 20)) r)))
 
 (test-end "calendar")
-
-(exit (if (= 0 (last-run-failed-tests)) 0 1))

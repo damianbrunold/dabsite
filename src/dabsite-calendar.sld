@@ -1,5 +1,8 @@
 (define-library (dabsite calendar)
   (import (scheme base)
+          (dabsite date)
+          (only (scm string) string-split-char)
+          (only (srfi 132) list-stable-sort)
           (scheme char)
           (scheme cxr)
           (except (srfi 1) delete!)
@@ -7,8 +10,7 @@
           (scm database postgres)
           (scm html builder)
           (scm net http forms)
-          (scm net http request)
-          (except (scm net http response) html-response)
+          (scm net http response)
           (scm net http route)
           (scm uri)
           (dabsite auth)
@@ -40,85 +42,9 @@
     ;; with timezones via timestamptz casts.
     ;; ============================================================
 
-    (define (pad2 n)
-      (let ((s (number->string n))) (if (< n 10) (string-append "0" s) s)))
-
-    (define (date->jdn y m d)
-      (let* ((a (quotient (- 14 m) 12))
-             (y2 (- (+ y 4800) a))
-             (m2 (- (+ m (* 12 a)) 3)))
-        (+ d
-           (quotient (+ (* 153 m2) 2) 5)
-           (* 365 y2)
-           (quotient y2 4)
-           (- (quotient y2 100))
-           (quotient y2 400)
-           -32045)))
-
-    (define (jdn->date jdn)
-      ;; Returns (year month day).
-      (let* ((a (+ jdn 32044))
-             (b (quotient (+ (* 4 a) 3) 146097))
-             (c (- a (quotient (* 146097 b) 4)))
-             (d (quotient (+ (* 4 c) 3) 1461))
-             (e (- c (quotient (* 1461 d) 4)))
-             (m (quotient (+ (* 5 e) 2) 153))
-             (day (+ 1 (- e (quotient (+ (* 153 m) 2) 5))))
-             (month (- (+ m 3) (* 12 (quotient m 10))))
-             (year (+ (* 100 b) d -4800 (quotient m 10))))
-        (list year month day)))
-
-    (define (date+days date n) (jdn->date (+ (apply date->jdn date) n)))
-
-    (define (weekday-of date)
-      ;; ISO weekday: 1=Mon ... 7=Sun. JDN 0 is a Monday in the
-      ;; proleptic Julian-day system; (JDN+1) mod 7 gives 0=Sun,
-      ;; 1=Mon, ..., 6=Sat, which we remap to ISO.
-      (let* ((jdn (apply date->jdn date))
-             (w (modulo (+ jdn 1) 7)))
-        (if (= w 0) 7 w)))
-
-    (define (leap-year? y)
-      (and (= 0 (modulo y 4))
-           (or (not (= 0 (modulo y 100))) (= 0 (modulo y 400)))))
-
-    (define (last-day-of-month y m)
-      (cond ((memv m '(1 3 5 7 8 10 12)) 31)
-            ((memv m '(4 6 9 11)) 30)
-            ((leap-year? y) 29)
-            (else 28)))
-
-    (define (date+months date n)
-      ;; Clamps to the last valid day of the target month so
-      ;; (date+months '(2026 1 31) 1) => '(2026 2 28).
-      (let* ((y (car date))
-             (m (cadr date))
-             (d (caddr date))
-             (total (+ (- m 1) n))
-             (ny (+ y (quotient total 12)))
-             (nm (+ 1 (modulo total 12)))
-             (last (last-day-of-month ny nm)))
-        (list ny nm (min d last))))
-
-    (define (date+years date n)
-      (let* ((y (car date))
-             (m (cadr date))
-             (d (caddr date))
-             (ny (+ y n))
-             (last (last-day-of-month ny m)))
-        (list ny m (min d last))))
-
     ;; ============================================================
     ;; Formatters
     ;; ============================================================
-
-    (define (format-date d)
-      ;; "YYYY-MM-DD"
-      (string-append (number->string (car d))
-                     "-"
-                     (pad2 (cadr d))
-                     "-"
-                     (pad2 (caddr d))))
 
     (define (format-time t)
       ;; "HH:MM"
@@ -218,33 +144,13 @@
     (define (member-ci? s lst)
       (let ((lo (string-downcase s))) (any (lambda (x) (string=? x lo)) lst)))
 
-    (define (split-whitespace s)
-      (let ((n (string-length s)))
-        (let loop ((i 0) (start 0) (acc '()) (in-word? #f))
-          (cond ((= i n)
-                 (reverse (if in-word? (cons (substring s start n) acc) acc)))
-                ((char-whitespace? (string-ref s i))
-                 (loop (+ i 1)
-                       (+ i 1)
-                       (if in-word? (cons (substring s start i) acc) acc)
-                       #f))
-                (else (loop (+ i 1) (if in-word? start i) acc #t))))))
-
     (define (all-digits? s)
       (and (> (string-length s) 0) (string-every char-numeric? s)))
-
-    (define (split-on s ch)
-      (let ((n (string-length s)))
-        (let loop ((i 0) (start 0) (acc '()))
-          (cond ((= i n) (reverse (cons (substring s start n) acc)))
-                ((char=? (string-ref s i) ch)
-                 (loop (+ i 1) (+ i 1) (cons (substring s start i) acc)))
-                (else (loop (+ i 1) start acc))))))
 
     ;; ---- token classifiers (return alist of fields or #f) ----
 
     (define (try-time-range t)
-      (let ((parts (split-on t #\-)))
+      (let ((parts (string-split-char t #\-)))
         (and (= 2 (length parts))
              (let ((a (parse-clock (car parts)))
                    (b (parse-clock (cadr parts))))
@@ -267,7 +173,7 @@
 
     (define (parse-clock s)
       ;; "HH:MM" -> (h m); returns #f otherwise.
-      (let ((parts (split-on s #\:)))
+      (let ((parts (string-split-char s #\:)))
         (and (= 2 (length parts))
              (all-digits? (car parts))
              (all-digits? (cadr parts))
@@ -277,7 +183,7 @@
 
     (define (parse-hours-head head)
       ;; head is the part before 'h'. Accepts "1", "1.5", "1:30".
-      (let ((p (split-on head #\:)))
+      (let ((p (string-split-char head #\:)))
         (cond ((= 2 (length p))
                (and (all-digits? (car p))
                     (all-digits? (cadr p))
@@ -322,7 +228,7 @@
 
     (define (try-iso-date t)
       ;; YYYY-MM-DD
-      (let ((parts (split-on t #\-)))
+      (let ((parts (string-split-char t #\-)))
         (and (= 3 (length parts))
              (all-digits? (car parts))
              (all-digits? (cadr parts))
@@ -340,7 +246,7 @@
       (define (try sep)
         (let
             ((parts (filter (lambda (p) (not (string=? p "")))
-                            (split-on t sep))))
+                            (string-split-char t sep))))
           (and (or (= 2 (length parts)) (= 3 (length parts)))
                (every all-digits? parts)
                (let* ((d (string->number (car parts)))
@@ -476,7 +382,7 @@
                                        (string-length text)))
                            ""))
              (rest (if at-idx (substring text 0 at-idx) text))
-             (tokens (split-whitespace rest))
+             (tokens (string-tokenize rest))
              (n (length tokens)))
         (let loop ((i 0) (acc '()) (title-tokens '()))
           (cond ((= i n)
@@ -575,7 +481,7 @@
 
     (define (parse-rrule s)
       (cond ((or (not (string? s)) (string=? s "")) #f)
-            (else (let* ((parts (split-on s #\;))
+            (else (let* ((parts (string-split-char s #\;))
                          (kvs (map (lambda (p)
                                      (let ((eq (string-index p #\=)))
                                        (and
@@ -612,7 +518,7 @@
                                          =>
                                          (lambda (s)
                                            (filter-map byday->iso
-                                                       (split-on s #\,))))
+                                                       (string-split-char s #\,))))
                                         (else '())))
                                       (count
                                        (and (get "COUNT")
@@ -772,15 +678,7 @@
             (else (filter-map parse-iso-date
                               (filter (lambda (x) (not (string=? x "")))
                                       (map string-trim-both
-                                           (split-on s #\,)))))))
-
-    (define (parse-iso-date s)
-      ;; "YYYY-MM-DD" -> (y m d), else #f.
-      (and (= 10 (string-length s))
-           (let ((y (string->number (substring s 0 4)))
-                 (m (string->number (substring s 5 7)))
-                 (d (string->number (substring s 8 10))))
-             (and y m d (list y m d)))))
+                                           (string-split-char s #\,)))))))
 
     (define (join-exdates dates) (string-join (map format-date dates) ","))
 
@@ -898,7 +796,7 @@
       (let* ((parts (filter (lambda (p)
                               (not (string-prefix? "UNTIL="
                                                    (string-upcase p))))
-                            (split-on rrule #\;)))
+                            (string-split-char rrule #\;)))
              (date-str (string-append (number->string (car until-date))
                                       (pad2 (cadr until-date))
                                       (pad2 (caddr until-date))))
@@ -1037,7 +935,7 @@
             (cons 'recurring recurring?)))
 
     (define (sort-occurrences occs)
-      (list-sort (lambda (a b)
+      (list-stable-sort (lambda (a b)
                    (let ((da (cdr (assq 'date a)))
                          (db (cdr (assq 'date b))))
                      (cond ((date<? da db) #t)
@@ -1054,17 +952,6 @@
                                       (cdr (assq 'starts-time b))))))))))
                  occs))
 
-    (define (list-sort cmp lst)
-      ;; Simple insertion sort; lists are short.
-      (let loop ((in lst) (out '()))
-        (cond ((null? in) out)
-              (else (loop (cdr in) (insert-sorted cmp (car in) out))))))
-
-    (define (insert-sorted cmp x lst)
-      (cond ((null? lst) (list x))
-            ((cmp x (car lst)) (cons x lst))
-            (else (cons (car lst) (insert-sorted cmp x (cdr lst))))))
-
     ;; ============================================================
     ;; Views
     ;; ============================================================
@@ -1077,7 +964,7 @@
                                    (cons 'lang "de")
                                    (cons 'body-class
                                          "wide calendar-page"))
-                                  (html->string body))))
+                                  body)))
 
     (define (db-today cfg)
       (let ((rs (rows cfg "SELECT to_char(now()::date, 'YYYY-MM-DD')")))
@@ -2342,6 +2229,8 @@
     ;; ICS export
     ;; ============================================================
 
+    ;; Text values (RFC 5545 3.3.11): \ , ; escaped, line breaks as \n
+    ;; (a CR before a LF dropped, a lone CR too).
     (define (ics-escape s)
       (let* ((out (open-output-string))
              (n (string-length s)))
@@ -2352,8 +2241,42 @@
                               ((char=? c #\,) (write-string "\\," out))
                               ((char=? c #\;) (write-string "\\;" out))
                               ((char=? c #\newline) (write-string "\\n" out))
+                              ((char=? c #\return) #t)
                               (else (write-char c out)))
                         (loop (+ i 1))))))))
+
+    ;; One content line, folded at 75 octets (RFC 5545 3.1): the rest
+    ;; continues on lines starting with a space. Never splits a UTF-8
+    ;; sequence.
+    (define (ics-line s)
+      (let ((out (open-output-string))
+            (n (string-length s)))
+        (let loop ((i 0) (octets 0) (limit 75))
+          (cond ((= i n)
+                 (write-string "\r\n" out)
+                 (get-output-string out))
+                (else
+                 (let* ((c (string-ref s i))
+                        (cp (char->integer c))
+                        (len (cond ((< cp #x80) 1)
+                                   ((< cp #x800) 2)
+                                   ((< cp #x10000) 3)
+                                   (else 4))))
+                   (if (> (+ octets len) limit)
+                       (begin (write-string "\r\n " out)
+                              (write-char c out)
+                              (loop (+ i 1) (+ 1 len) 75))
+                       (begin (write-char c out)
+                              (loop (+ i 1) (+ octets len) limit)))))))))
+
+    ;; RRULE values are written as stored: keep only what a rule can
+    ;; contain, so nothing else can break into the file.
+    (define (ics-rule-clean s)
+      (list->string
+       (filter (lambda (c)
+                 (or (char-alphabetic? c) (char-numeric? c)
+                     (memv c '(#\= #\; #\, #\: #\+ #\-))))
+               (string->list s))))
 
     (define (ics-format-dt iso all-day?)
       ;; iso is "YYYY-MM-DDTHH:MM". RFC 5545 floating local times use
@@ -2369,43 +2292,45 @@
                                  (substring iso 14 16)
                                  "00"))))
 
-    (define (event->ics row)
+    (define (event->ics row stamp)
       (let* ((id (row-field row "id"))
              (title (row-field row "title"))
              (notes (row-field row "notes"))
              (loc (row-field row "location"))
-             (rrule (row-field row "rrule"))
+             (rrule (ics-rule-clean (row-field row "rrule")))
              (all-day? (string=? (row-field row "all_day") "yes"))
-             (starts (ics-format-dt (row-field row "starts_iso") all-day?))
+             (starts-iso (row-field row "starts_iso"))
+             (starts (ics-format-dt starts-iso all-day?))
              (ends-iso (row-field row "ends_iso"))
+             (exdates (split-exdates (row-field row "exdates")))
+             (date-param (if all-day? ";VALUE=DATE:" ":"))
              (out (open-output-string)))
-        (write-string "BEGIN:VEVENT\r\n" out)
-        (write-string (string-append "UID:" id "@dabsite\r\n") out)
-        (write-string (string-append "SUMMARY:" (ics-escape title) "\r\n")
-                      out)
-        (cond (all-day? (write-string (string-append "DTSTART;VALUE=DATE:"
-                                                     starts "\r\n")
-                                      out))
-              (else (write-string (string-append "DTSTART:" starts "\r\n")
-                                  out)))
+        (define (emit . parts) (write-string (ics-line (apply string-append parts)) out))
+        (emit "BEGIN:VEVENT")
+        (emit "UID:" id "@dabsite")
+        (emit "DTSTAMP:" stamp)
+        (emit "SUMMARY:" (ics-escape title))
+        (emit "DTSTART" date-param starts)
         (unless (string=? ends-iso "")
-          (let ((e (ics-format-dt ends-iso all-day?)))
-            (cond (all-day? (write-string
-                             (string-append "DTEND;VALUE=DATE:" e "\r\n")
-                             out))
-                  (else (write-string (string-append "DTEND:" e "\r\n")
-                                      out)))))
+          (emit "DTEND" date-param (ics-format-dt ends-iso all-day?)))
         (unless (string=? loc "")
-          (write-string (string-append "LOCATION:" (ics-escape loc) "\r\n")
-                        out))
+          (emit "LOCATION:" (ics-escape loc)))
         (unless (string=? notes "")
-          (write-string (string-append "DESCRIPTION:"
-                                       (ics-escape notes)
-                                       "\r\n")
-                        out))
+          (emit "DESCRIPTION:" (ics-escape notes)))
         (unless (string=? rrule "")
-          (write-string (string-append "RRULE:" rrule "\r\n") out))
-        (write-string "END:VEVENT\r\n" out)
+          (emit "RRULE:" rrule)
+          ;; skipped occurrences, in the same form as DTSTART
+          (unless (null? exdates)
+            (emit "EXDATE" date-param
+                  (string-join
+                   (map (lambda (d)
+                          (ics-format-dt (string-append (format-date d)
+                                                        (substring starts-iso
+                                                                   10))
+                                         all-day?))
+                        exdates)
+                   ","))))
+        (emit "END:VEVENT")
         (get-output-string out)))
 
     (define (render-ics cfg)
@@ -2414,11 +2339,17 @@
                                 "SELECT "
                                 (event-select-cols)
                                 " FROM calendar_events ORDER BY starts_at, id")))
+             ;; when this export was made (UTC), as every event's DTSTAMP
+             (stamp (row-field
+                     (car (alist-rows
+                           cfg
+                           "SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYYMMDD\"T\"HH24MISS\"Z\"') AS stamp"))
+                     "stamp"))
              (out (open-output-string)))
         (write-string
          "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//dabsite//calendar//EN\r\n"
          out)
-        (for-each (lambda (r) (write-string (event->ics r) out)) rows)
+        (for-each (lambda (r) (write-string (event->ics r stamp) out)) rows)
         (write-string "END:VCALENDAR\r\n" out)
         (make-http-response 200
                             (list (cons "Content-Type"
@@ -2431,14 +2362,6 @@
     ;; Routes
     ;; ============================================================
 
-    (define (redirect to)
-      (make-http-response 302 (list (cons "Location" to)) ""))
-
-    (define (param-or req name default)
-      ;; url-query-params already percent-decodes values (route lib).
-      (let ((p (assoc name (url-query-params (http-request-url req)))))
-        (cond ((and p (string? (cdr p))) (cdr p))
-              (else default))))
 
     (define (form-or form name default)
       (let ((v (form-ref form name ""))) (if (string=? v "") default v)))
@@ -2557,7 +2480,7 @@
                                           (create-event! cfg title "" starts
                                                          ends all-day location
                                                          category rrule)
-                                          (redirect (flash-url (view-href view anchor show-ev?)
+                                          (http-see-other (flash-url (view-href view anchor show-ev?)
                                                               "added")))))))))))
 
       ;; -- Categories admin page. Registered before /calendar/:id, which
@@ -2590,7 +2513,7 @@
                            (if (and n (<= 0 n 3)) n 0)
                            (not (string=? (form-ref form "epiphany" "sunday")
                                           "6")))
-                          (redirect (flash-url (safe-back (form-ref form "back" "")) "saved"))))))
+                          (http-see-other (flash-url (safe-back (form-ref form "back" "")) "saved"))))))
 
       ;; -- GET /calendar/:id --
       (router-add! router "GET" "/calendar/:id"
@@ -2640,7 +2563,7 @@
                                        location
                                        category
                                        rrule)
-                                      (redirect
+                                      (http-see-other
                                        (flash-url
                                         (string-append
                                          "/calendar/"
@@ -2656,7 +2579,7 @@
                         (let ((id (string->number (params-ref params "id")))
                               (form (http-request-form req)))
                           (when id (delete-event! cfg id))
-                          (redirect (flash-url (safe-back
+                          (http-see-other (flash-url (safe-back
                                                 (form-ref form "back" ""))
                                                "deleted"))))))
 
@@ -2668,7 +2591,7 @@
                                (form (http-request-form req))
                                (d (parse-iso-date (form-ref form "date" ""))))
                           (when (and id d) (add-exdate! cfg id d))
-                          (redirect (flash-url (string-append
+                          (http-see-other (flash-url (string-append
                                                 "/calendar/"
                                                 (number->string id)
                                                 (back-qs (safe-back
@@ -2685,7 +2608,7 @@
                                (d (parse-iso-date (form-ref form "date" ""))))
                           (when (and id d)
                             (truncate-recurrence-until! cfg id d))
-                          (redirect (flash-url (string-append
+                          (http-see-other (flash-url (string-append
                                                 "/calendar/"
                                                 (number->string id)
                                                 (back-qs (safe-back
@@ -2707,7 +2630,7 @@
                                (colour (form-or form "colour" "#888888")))
                           (unless (string=? name "")
                             (create-category! cfg name colour))
-                          (redirect (flash-url "/calendar/categories" "added"))))))
+                          (http-see-other (flash-url "/calendar/categories" "added"))))))
 
       (router-add! router "POST" "/calendar/categories/:id/edit"
         (require-auth auth
@@ -2719,14 +2642,14 @@
                                (colour (form-or form "colour" "#888888")))
                           (when (and id (not (string=? name "")))
                             (update-category! cfg id name colour))
-                          (redirect (flash-url "/calendar/categories" "saved"))))))
+                          (http-see-other (flash-url "/calendar/categories" "saved"))))))
 
       (router-add! router "POST" "/calendar/categories/:id/delete"
         (require-auth auth
                       (lambda (req params)
                         (let ((id (string->number (params-ref params "id"))))
                           (when id (delete-category! cfg id))
-                          (redirect (flash-url "/calendar/categories" "deleted")))))))
+                          (http-see-other (flash-url "/calendar/categories" "deleted")))))))
 
     (define (apply-form-overrides parsed form today)
       ;; If the user filled in explicit fields in the fallback details

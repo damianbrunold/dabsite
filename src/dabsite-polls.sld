@@ -1,5 +1,7 @@
 (define-library (dabsite polls)
   (import (scheme base)
+          (only (scm string) string-split-char)
+          (only (srfi 1) filter)
           (srfi 13)
           (scm crypto)
           (scm database postgres)
@@ -7,7 +9,7 @@
           (scm net http cookies)
           (scm net http forms)
           (scm net http request)
-          (except (scm net http response) html-response)
+          (scm net http response)
           (scm net http route)
           (dabsite auth)
           (dabsite db)
@@ -528,7 +530,7 @@
                                      (cons 'title (row-field poll "title"))
                                      (cons 'active 'polls)
                                      (cons 'body-class "poll-public"))
-                                    (html->string body)))))
+                                    body))))
 
     ;; --- admin views ---
 
@@ -610,7 +612,7 @@
                                     '((title . "Umfragen")
                                       (active . polls)
                                       (body-class . "wide polls-page"))
-                                    (html->string body)))))
+                                    body))))
 
     (define (render-admin-new req auth cfg . opt)
       (let* ((msg (and (pair? opt) (car opt)))
@@ -664,27 +666,16 @@
                                     '((title . "Neue Umfrage")
                                       (active . polls)
                                       (body-class . "editor polls-page"))
-                                    (html->string body)))))
+                                    body))))
 
     ;; ============================================================
     ;; Routes
     ;; ============================================================
 
+    ;; The options, one per line: trimmed, empty lines dropped.
     (define (split-lines s)
-      ;; Splits on \n, trims each, drops empties.
-      (let* ((n (string-length s))
-             (acc '()))
-        (let loop ((i 0) (start 0))
-          (cond ((= i n)
-                 (let ((last (string-trim-both (substring s start n))))
-                   (cond ((string=? last "") (reverse acc))
-                         (else (reverse (cons last acc))))))
-                ((char=? (string-ref s i) #\newline)
-                 (let ((line (string-trim-both (substring s start i))))
-                   (cond ((string=? line "") (loop (+ i 1) (+ i 1)))
-                         (else (set! acc (cons line acc))
-                               (loop (+ i 1) (+ i 1))))))
-                (else (loop (+ i 1) start))))))
+      (filter (lambda (l) (not (string=? l "")))
+              (map string-trim-both (string-split-char s #\newline))))
 
     (define (install-poll-routes! router cfg auth secure-cookies?)
 
@@ -740,13 +731,7 @@
                                          (else
                                           (create-poll! cfg slug title desc
                                                         options closes-at)
-                                          (make-http-response
-                                           302
-                                           (list
-                                            (cons
-                                             "Location"
-                                             (flash-url (string-append "/poll/" slug) "created")))
-                                           ""))))))))))
+                                          (http-see-other (flash-url (string-append "/poll/" slug) "created")))))))))))
 
       (router-add! router "POST" "/polls/:slug/delete"
         (require-auth auth
@@ -754,10 +739,7 @@
                         (let ((slug (params-ref params "slug")))
                           (when (and slug (valid-slug? slug))
                             (delete-poll! cfg slug))
-                          (make-http-response
-                           302
-                           (list (cons "Location" (flash-url "/polls" "deleted")))
-                           "")))))
+                          (http-see-other (flash-url "/polls" "deleted"))))))
 
       (router-add! router "POST" "/polls/:slug/close"
         (require-auth auth
@@ -765,10 +747,7 @@
                         (let ((slug (params-ref params "slug")))
                           (when (and slug (valid-slug? slug))
                             (close-poll! cfg slug))
-                          (make-http-response
-                           302
-                           (list (cons "Location" (flash-url "/polls" "closed")))
-                           "")))))
+                          (http-see-other (flash-url "/polls" "closed"))))))
 
       (router-add! router "POST" "/polls/:slug/reopen"
         (require-auth auth
@@ -776,10 +755,7 @@
                         (let ((slug (params-ref params "slug")))
                           (when (and slug (valid-slug? slug))
                             (reopen-poll! cfg slug))
-                          (make-http-response
-                           302
-                           (list (cons "Location" (flash-url "/polls" "reopened")))
-                           "")))))
+                          (http-see-other (flash-url "/polls" "reopened"))))))
 
       ;; --- Public ---
 
@@ -845,7 +821,7 @@
                                             (cond
                                              (set-cookie?
                                               (make-http-response
-                                               302
+                                               303
                                                (cons
                                                 (cons
                                                  "Set-Cookie"
@@ -854,5 +830,5 @@
                                                 headers)
                                                ""))
                                              (else
-                                              (make-http-response 302 headers
+                                              (make-http-response 303 headers
                                                                   "")))))))))))))))))

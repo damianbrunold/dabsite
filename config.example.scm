@@ -34,14 +34,16 @@
 (define cookie-secret "REPLACE_WITH_BASE64_SECRET")
 
 ;; Cookie name and session lifetime (seconds), enforced by the signed
-;; cookie itself, not just the browser. 10 years by default.
+;; cookie itself, not just the browser. Renewed while in use, so this is
+;; how long a login lasts without a visit. 90 days by default.
 (define cookie-name "damian_auth")
-(define cookie-max-age (* 60 60 24 365 10))
+(define cookie-max-age (* 60 60 24 90))
 
-;; When #t, the auth cookie is marked Secure (HTTPS only). Production
-;; behind the reverse proxy must use #t. For local dev over plain HTTP,
-;; set #f so the browser will store the cookie.
-(define secure-cookies? #f)
+;; When #t, the auth cookie is marked Secure (HTTPS only) and responses
+;; carry Strict-Transport-Security. Production behind the reverse proxy
+;; must use #t. For local dev over plain HTTP, set #f so the browser
+;; will store the cookie.
+(define secure-cookies? #t)
 
 ;; --- Localisation ---
 ;; BCP 47 language tag emitted as <html lang="…"> for the site shell.

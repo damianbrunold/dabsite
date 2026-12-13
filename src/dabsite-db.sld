@@ -3,11 +3,8 @@
           (rename (scm database migrations) (run-migrations! migrations-run!))
           (scm database postgres)
           (scm log))
-  (export db-alist
-          db-config
-          db-exec
-          db-query
-          db-rows
+  (export auth-generation
+          bump-auth-generation!
           make-db-config
           run-migrations!
           with-db)
@@ -17,14 +14,11 @@
     ;; connection pool. Features go through with-db / db-exec /
     ;; db-query and never touch the pool directly.
 
+    ;; The database is reached through a connection pool; the config is
+    ;; just that pool.
     (define-record-type db-config
-      (%make-db-config-record host port user password database pool)
+      (%make-db-config-record pool)
       db-config?
-      (host db-config-host)
-      (port db-config-port)
-      (user db-config-user)
-      (password db-config-password)
-      (database db-config-database)
       (pool db-config-pool))
 
     (define default-pool-capacity 8)
@@ -34,20 +28,11 @@
        argument is the pool capacity (default 8)."
       (let ((capacity (cond ((pair? opt) (car opt))
                             (else default-pool-capacity))))
-        (%make-db-config-record host port user password database
-                                (make-pg-pool host port user password database
-                                              capacity))))
+        (%make-db-config-record (make-pg-pool host port user password
+                                              database capacity))))
 
     (define (with-db cfg proc)
       (with-pg-pool-connection (db-config-pool cfg) proc))
-
-    (define (db-exec cfg sql) (with-db cfg (lambda (c) (pg-exec c sql))))
-
-    (define (db-query cfg sql) (with-db cfg (lambda (c) (pg-query c sql))))
-
-    (define (db-rows cfg sql) (pg-result-rows (db-query cfg sql)))
-
-    (define (db-alist cfg sql) (pg-result->alist-list (db-query cfg sql)))
 
     ;; --- Migrations ---
     ;;
@@ -65,4 +50,23 @@
                            (lambda (sql) (pg-result-rows (pg-query conn sql)))
                            dir
                            `((log-proc ,(lambda (m)
-                                          (log-info "migrate" m))))))))))
+                                          (log-info "migrate" m))))))))
+
+    ;; --- the login generation (migration 0022, see (dabsite auth)) ---
+
+    (define (auth-generation cfg)
+      (with-db cfg
+        (lambda (c)
+          (let ((rows (pg-result-rows
+                       (pg-query c
+                                 "SELECT generation::text FROM auth_state WHERE id = 1"))))
+            (if (pair? rows) (string->number (vector-ref (car rows) 0)) 0)))))
+
+    (define (bump-auth-generation! cfg)
+      (with-db cfg
+        (lambda (c)
+          (string->number
+           (vector-ref (car (pg-result-rows
+                             (pg-query c
+                                       "UPDATE auth_state SET generation = generation + 1 WHERE id = 1 RETURNING generation::text")))
+                       0)))))))

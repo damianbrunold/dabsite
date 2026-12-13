@@ -1,5 +1,6 @@
 (define-library (dabsite liturgy)
   (import (scheme base)
+          (dabsite date)
           (only (srfi 1) filter)
           (dabsite liturgy-data))
   (export easter-date
@@ -25,29 +26,6 @@
 
     ;; ---- date arithmetic ----
 
-    (define (jdn y m d)
-      (let* ((a (quotient (- 14 m) 12))
-             (y2 (- (+ y 4800) a))
-             (m2 (- (+ m (* 12 a)) 3)))
-        (+ d
-           (quotient (+ (* 153 m2) 2) 5)
-           (* 365 y2)
-           (quotient y2 4)
-           (- (quotient y2 100))
-           (quotient y2 400)
-           -32045)))
-
-    (define (jdn->ymd j)
-      (let* ((a (+ j 32044))
-             (b (quotient (+ (* 4 a) 3) 146097))
-             (c (- a (quotient (* 146097 b) 4)))
-             (d (quotient (+ (* 4 c) 3) 1461))
-             (e (- c (quotient (* 1461 d) 4)))
-             (m (quotient (+ (* 5 e) 2) 153)))
-        (list (+ (* 100 b) d -4800 (quotient m 10))
-              (+ m 3 (* -12 (quotient m 10)))
-              (+ e (- (quotient (+ (* 153 m) 2) 5)) 1))))
-
     ;; 0 = Monday ... 6 = Sunday
     (define (wd j) (modulo j 7))
     (define (sunday? j) (= (wd j) 6))
@@ -70,37 +48,37 @@
              (l (modulo (+ 32 (* 2 e) (* 2 i) (- h) (- k)) 7))
              (m (quotient (+ a (* 11 h) (* 22 l)) 451))
              (n (+ h l (* -7 m) 114)))
-        (jdn y (quotient n 31) (+ (modulo n 31) 1))))
+        (date->jdn y (quotient n 31) (+ (modulo n 31) 1))))
 
     (define (easter-date y)
       "Easter Sunday of year y as (year month day)."
-      (jdn->ymd (easter-jdn y)))
+      (jdn->date (easter-jdn y)))
 
     ;; ---- the fixed points of a civil year ----
 
     (define (advent1 y)
       ;; the fourth Sunday of Advent is the last Sunday before 25.12.
-      (- (sunday-on-or-before (- (jdn y 12 25) 1)) 21))
+      (- (sunday-on-or-before (- (date->jdn y 12 25) 1)) 21))
 
     ;; Epiphany on 6.1. (#f) or, where 6.1. is not a public holiday, on
     ;; the Sunday between 2. and 8.1. (#t); per call, see liturgical-day
     (define epiphany-on-sunday (make-parameter #f))
 
     (define (epiphany y)
-      (if (epiphany-on-sunday) (sunday-on-or-before (jdn y 1 8)) (jdn y 1 6)))
+      (if (epiphany-on-sunday) (sunday-on-or-before (date->jdn y 1 8)) (date->jdn y 1 6)))
 
     (define (baptism y)
       ;; Taufe des Herrn: the Sunday after Epiphany; when Epiphany is
       ;; kept on Sunday 7. or 8.1., the Monday after it
       (let ((e (epiphany y)))
-        (if (and (epiphany-on-sunday) (>= e (jdn y 1 7)))
+        (if (and (epiphany-on-sunday) (>= e (date->jdn y 1 7)))
             (+ e 1)
             (sunday-after e))))
 
     (define (holy-family y)
       ;; the Sunday within the octave of Christmas, else 30.12.
-      (let ((s (sunday-after (jdn y 12 25))))
-        (if (<= s (jdn y 12 31)) s (jdn y 12 30))))
+      (let ((s (sunday-after (date->jdn y 12 25))))
+        (if (<= s (date->jdn y 12 31)) s (date->jdn y 12 30))))
 
     ;; ---- seasons and weeks ----
     ;;
@@ -110,18 +88,18 @@
     ;; (1 = octave, 8 = Pentecost Sunday). Weeks begin on Sunday.
 
     (define (season-week j)
-      (let* ((y (car (jdn->ymd j)))
+      (let* ((y (car (jdn->date j)))
              (e (easter-jdn y))
              (ash (- e 46))
              (pent (+ e 49))
              (a1 (advent1 y))
-             (xmas (jdn y 12 25)))
+             (xmas (date->jdn y 12 25)))
         (cond ((>= j xmas)
                (cons 'christmas (christmas-week j (sunday-after xmas))))
               ((>= j a1) (cons 'advent (+ 1 (quotient (- j a1) 7))))
               ((<= j (baptism y))
                (cons 'christmas
-                     (christmas-week j (sunday-after (jdn (- y 1) 12 25)))))
+                     (christmas-week j (sunday-after (date->jdn (- y 1) 12 25)))))
               ((< j ash)
                (cons 'ordinary
                      (+ 1
@@ -158,7 +136,7 @@
       "The Psalterwoche of a day: \"I\" to \"IV\". Optional: #t when
        Epiphany is kept on the Sunday between 2. and 8.1."
       (parameterize ((epiphany-on-sunday (and (pair? epi) (car epi))))
-        (roman (psalter (apply jdn ymd)))))
+        (roman (psalter (apply date->jdn ymd)))))
 
     (define (week-label j)
       (let* ((sw (season-week j))
@@ -167,7 +145,7 @@
         (case (car sw)
           ((advent) (string-append (num n) "Adventswoche"))
           ((christmas)
-           (let ((ymd (jdn->ymd j)))
+           (let ((ymd (jdn->date j)))
              (if (or (= (cadr ymd) 12) (equal? (cdr ymd) '(1 1)))
                  "Weihnachtsoktav"
                  "Weihnachtszeit")))
@@ -213,7 +191,7 @@
        week (number), label (\"3. Adventswoche\", \"28. Woche im
        Jahreskreis\", ...), short (an abbreviated label) and psalter
        (\"I\" to \"IV\")."
-      (let* ((j (apply jdn ymd))
+      (let* ((j (apply date->jdn ymd))
              (sw (season-week j)))
         `((season . ,(car sw))
           (week . ,(cdr sw))
@@ -244,7 +222,7 @@
 
     (define (temporale j)
       ;; the celebration of the day from the church year itself
-      (let* ((ymd (jdn->ymd j))
+      (let* ((ymd (jdn->date j))
              (y (car ymd))
              (e (easter-jdn y))
              (sw (season-week j))
@@ -391,7 +369,7 @@
     (define (entry-jdn e y)
       (if (= (caddr e) 0)
           (+ (easter-jdn y) (list-ref e 3))
-          (jdn y (caddr e) (list-ref e 3))))
+          (date->jdn y (caddr e) (list-ref e 3))))
 
     (define (entry->c e)
       (c (list-ref e 5) (list-ref e 4) (entry-prec e) (car e)))
@@ -451,7 +429,7 @@
     (define (saints-on j level)
       (if (= level 0)
           '()
-          (let* ((y (car (jdn->ymd j)))
+          (let* ((y (car (jdn->date j)))
                  (key (list y level (epiphany-on-sunday)))
                  (hit (assoc key year-cache))
                  (table (if hit
@@ -502,7 +480,7 @@
        liturgical-week.
        level: 0 no saints, 1 general calendar, 2 also the German-
        speaking region, 3 also Switzerland and the diocese of Chur."
-      (let* ((j (apply jdn ymd))
+      (let* ((j (apply date->jdn ymd))
              (t (temporale j))
              (all (sort-by-prec (saints-on j level)))
              (best-saint (and (pair? all) (car all)))

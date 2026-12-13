@@ -2,7 +2,8 @@
   (import (scheme base)
           (scm feed)
           (scm net http client)
-          (scm net http response))
+          (scm net http response)
+          (dabsite util))
   (export fetch-feed
           fetch-result-entries
           fetch-result-error
@@ -45,9 +46,16 @@
                                         (else "exception"))))))
         ;; The body stays bytes so the XML parser can honour the encoding
         ;; the feed declares (a text decode assumed UTF-8).
+        ;; Not at this machine or a private network (also checked when a
+        ;; feed is added). Redirects and the body size are up to the
+        ;; HTTP client, which has no limit for either yet.
         (let
-            ((resp (http-get-bytevector url ua-header fetch-timeout-seconds)))
-          (cond ((not (= 200 (http-response-status resp)))
+            ((resp (if (public-web-url? url)
+                       (http-get-bytevector url ua-header
+                                            fetch-timeout-seconds)
+                       #f)))
+          (cond ((not resp) (err "address not allowed (local or private)"))
+                ((not (= 200 (http-response-status resp)))
                  (err (string-append "HTTP "
                                      (number->string
                                       (http-response-status resp)))))

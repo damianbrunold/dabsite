@@ -2,12 +2,10 @@
 
 (import (scheme base)
         (scheme cxr)
-        (scheme process-context)
         (scm module))
 (module-search-path! (cons "src" (module-search-path)))
 
-(import (srfi 64)
-        (scm test)
+(import (scm test)
         (dabsite polls))
 
 (test-runner-factory scm-test-runner)
@@ -69,5 +67,3 @@
                                   '("1" "2" "3"))))
 
 (test-end "polls")
-
-(exit (if (= 0 (last-run-failed-tests)) 0 1))

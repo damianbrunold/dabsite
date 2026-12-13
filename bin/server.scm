@@ -57,6 +57,11 @@
   (make-auth cookie-name cookie-secret cookie-max-age auth-passphrase-hash
              secure-cookies?))
 
+;; "Überall abmelden" ends all sessions through a counter in the DB.
+(auth-set-generation-store! auth
+                            (auth-generation dbcfg)
+                            (lambda () (bump-auth-generation! dbcfg)))
+
 (set-site-lang! default-site-lang)
 
 (serve http-port http-host

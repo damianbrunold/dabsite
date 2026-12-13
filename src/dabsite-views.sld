@@ -7,7 +7,6 @@
           (scm net http route)
           (dabsite auth))
   (export flash-url
-          html-response
           redirect-flash
           keymap-select-sxml
           toggle-label-sxml
@@ -99,9 +98,7 @@
               (else (loop (+ i 1))))))
 
     (define (redirect-flash location key)
-      (make-http-response 302
-                          (list (cons "Location" (flash-url location key)))
-                          ""))
+      (http-see-other (flash-url location key)))
 
     (define (flash-sxml req)
       (let* ((p (assoc "ok" (url-query-params (http-request-url req))))
@@ -206,7 +203,16 @@
                       ,(area-sxml active title)
                       (ul (@ (class "links"))
                           ,@(map (lambda (e) (nav-link-sxml e active))
-                                 nav-targets)))
+                                 nav-targets)
+                          ;; ends the login on every device
+                          (li (@ (class "sep"))
+                              (form (@ (method "post")
+                                       (action "/logout-everywhere")
+                                       (data-confirm
+                                        "Auf allen Geräten abmelden?"))
+                                    (button (@ (type "submit")
+                                               (class "menu-action"))
+                                            "Überall abmelden")))))
                     '())
               ;; Theme toggle: shows whichever icon represents what
               ;; clicking will switch to; CSS swaps based on the
@@ -234,11 +240,13 @@
              (body-class (opt-ref opts 'body-class #f))
              (lang (opt-ref opts 'lang (site-lang)))
              (live? (opt-ref opts 'live #f))
-             ;; body-html is either a string (legacy, from pages still
-             ;; building to a port) or an SXML tree (new style). We
-             ;; wrap strings in (raw …) so they pass through unescaped.
-             (body-node (cond ((string? body-html) (raw body-html))
-                              (else body-html))))
+             ;; body-html is an SXML element, a list of nodes, or a
+             ;; string of finished HTML (passed through unescaped).
+             (body-nodes (cond ((string? body-html) (list (raw body-html)))
+                               ((and (pair? body-html)
+                                     (symbol? (car body-html)))
+                                (list body-html))
+                               (else body-html))))
         (string-append (html->string (html5
                                       `(@ (lang ,lang))
                                       (page-head-sxml title)
@@ -246,13 +254,8 @@
                                              ,(nav-sxml req auth active title)
                                              (main (@ (data-live ,live?))
                                                    ,(flash-sxml req)
-                                                   ,body-node))))
+                                                   ,@body-nodes))))
                        "\n")))
-
-    (define (html-response body)
-      (make-http-response 200
-                          '(("Content-Type" . "text/html; charset=utf-8"))
-                          body))
 
     ;; Error pages are standalone (no request at hand, so no nav), but
     ;; share the head and offer a way back: site.js turns the link into

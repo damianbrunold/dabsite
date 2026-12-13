@@ -1,12 +1,10 @@
 ;; Unit tests for (dabsite diary) — the text format and text helpers.
 
 (import (scheme base)
-        (scheme process-context)
         (scm module))
 (module-search-path! (cons "src" (module-search-path)))
 
-(import (srfi 64)
-        (scm test)
+(import (scm test)
         (dabsite diary))
 
 (test-runner-factory scm-test-runner)

@@ -1,12 +1,10 @@
 ;; Unit tests for round-robin-by-label.
 
 (import (scheme base)
-        (scheme process-context)
         (scm module))
 (module-search-path! (cons "src" (module-search-path)))
 
-(import (srfi 64)
-        (scm test)
+(import (scm test)
         (dabsite feeds))
 
 (test-runner-factory scm-test-runner)
@@ -64,5 +62,3 @@
 (test-group "empty" (test-equal '() (round-robin-by-label '())))
 
 (test-end "feeds-roundrobin")
-
-(exit (if (= 0 (last-run-failed-tests)) 0 1))

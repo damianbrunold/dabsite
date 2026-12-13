@@ -71,7 +71,7 @@ the file `src/dabsite-app.sld` — segments joined with `-`.
    ```
    cp config.example.scm config.scm
    scm bin/gen-secret.scm                          # -> cookie-secret
-   scm bin/hash-passphrase.scm 'your passphrase'   # -> auth-passphrase-hash
+   scm bin/hash-passphrase.scm    # asks for it -> auth-passphrase-hash
    ```
 
    Don't have a passphrase ready? `bin/gen-passphrase.scm` makes one
@@ -84,7 +84,9 @@ the file `src/dabsite-app.sld` — segments joined with `-`.
    ```
 
    Edit `config.scm`, paste in both values, and set `db-password` to
-   what you configured for the postgres role. The file holds the cookie
+   what you configured for the postgres role. For local development
+   over plain `http://`, set `secure-cookies?` to `#f` (otherwise the
+   browser won't keep the login cookie). The file holds the cookie
    secret, the passphrase hash, and the DB password — restrict it:
 
    ```
@@ -172,7 +174,7 @@ sudo apt install ./dabsite_<version>_all.deb
 This installs the app under `/opt/dabsite` with its own runtime, the
 units above, a `dabsite` system user and `/etc/dabsite/config.scm`
 (created once, with a fresh `cookie-secret`). Fill in the database
-password and `auth-passphrase-hash` (`dabsite-admin hash-passphrase '…'`),
+password and `auth-passphrase-hash` (`dabsite-admin hash-passphrase`, which asks for it),
 then `sudo systemctl start dabsite dabsite-health.timer dabsite-restart.timer`.
 Upgrades are another `apt install` of a newer package; the config and
 data are kept. Details, including moving an existing manual install, are

@@ -7,8 +7,8 @@
 # The webapp listens on 127.0.0.1:8088 (loopback only) — see config.scm.
 
 # Rate limits (http context: this file is included there).
-# Logins: every attempt costs a full password hash check (plus a 0.5 s
-# delay on failure that holds a server thread), so throttle per client.
+# Logins: every attempt costs a full password hash check, so throttle per
+# client (the app also caps failed logins site-wide, see dabsite-auth).
 limit_req_zone $binary_remote_addr zone=dabsite_login:10m rate=10r/m;
 # Public poll votes: anyone can post one, so cap the rate per client.
 limit_req_zone $binary_remote_addr zone=dabsite_poll:10m rate=20r/m;
@@ -47,7 +47,7 @@ server {
     access_log /var/log/nginx/damian_access.log;
     error_log  /var/log/nginx/damian_error.log warn;
 
-    # Reasonable upload ceiling; raise if needed.
+    # Request bodies: small everywhere; the file upload below gets more.
     client_max_body_size 4m;
 
     # Slow clients are cut off by nginx, not by the app's threads.
@@ -67,6 +67,22 @@ server {
         proxy_set_header X-Forwarded-Host  $host;
         proxy_read_timeout 30s;
         proxy_send_timeout 30s;
+    }
+
+    # File uploads: up to 25 MB (the app's own limit), and the time it
+    # takes to send that much.
+    location = /files {
+        client_max_body_size 26m;
+        client_body_timeout  120s;
+        proxy_pass         http://dabsite_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host  $host;
+        proxy_read_timeout 120s;
+        proxy_send_timeout 120s;
     }
 
     # Public poll pages and votes (anonymous).

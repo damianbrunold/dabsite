@@ -7,7 +7,7 @@
           (scm html builder)
           (scm net http forms)
           (scm net http request)
-          (except (scm net http response) html-response)
+          (scm net http response)
           (scm net http route)
           (scm uri)
           (dabsite auth)
@@ -87,6 +87,15 @@
                      (else (let ((n (string->number s)))
                              (and n (integer? n) (>= n 0) (exact n)))))))))
 
+    ;; A text starting with = + - @ (or a tab / CR) is a formula to a
+    ;; spreadsheet; a leading ' makes it plain text again.
+    (define (csv-defuse s)
+      (if (and (string? s)
+               (> (string-length s) 0)
+               (memv (string-ref s 0) '(#\= #\+ #\- #\@ #\tab #\return)))
+          (string-append "'" s)
+          s))
+
     (define (csv-escape s)
       ;; If the field contains , or " or newlines, wrap in quotes and
       ;; double internal quotes. Otherwise return as-is.
@@ -107,7 +116,10 @@
             (else s)))
 
     (define (csv-row fields)
-      (string-append (string-join (map csv-escape fields) ",") "\r\n"))
+      (string-append (string-join (map (lambda (f) (csv-escape (csv-defuse f)))
+                                       fields)
+                                  ",")
+                     "\r\n"))
 
     (define (normalize-topic name)
       ;; Topic names on this instance are all lowercase; site.js mirrors this
@@ -612,27 +624,17 @@
                                     '((title . "Zeiterfassung")
                                       (active . tracker)
                                       (body-class . "wide tracker-page"))
-                                    (html->string body)))))
+                                    body))))
 
     (define (export-query q topics-selected from-d to-d all?)
       ;; Builds a query-string preserving the current filters for the CSV
       ;; export link.
-      (let ((parts '()))
-        (when (non-empty-string? q)
-          (set! parts (cons (string-append "q=" (percent-encode q)) parts)))
-        (when (non-empty-string? from-d)
-          (set! parts
-                (cons (string-append "from=" (percent-encode from-d)) parts)))
-        (when (non-empty-string? to-d)
-          (set! parts
-                (cons (string-append "to=" (percent-encode to-d)) parts)))
-        (for-each (lambda (t)
-                    (set! parts
-                          (cons (string-append "topic=" (percent-encode t))
-                                parts)))
-                  topics-selected)
-        (when all? (set! parts (cons "all=1" parts)))
-        (string-join (reverse parts) "&")))
+      (alist->query-string
+       (append (if (non-empty-string? q) `(("q" . ,q)) '())
+               (if (non-empty-string? from-d) `(("from" . ,from-d)) '())
+               (if (non-empty-string? to-d) `(("to" . ,to-d)) '())
+               (map (lambda (t) (cons "topic" t)) topics-selected)
+               (if all? '(("all" . "1")) '()))))
 
     (define (topic-row-sxml t)
       (let* ((id (row-field t "id"))
@@ -678,17 +680,11 @@
                                     '((title . "Themen der Zeiterfassung")
                                       (active . tracker)
                                       (body-class . "wide tracker-page"))
-                                    (html->string body)))))
+                                    body))))
 
     ;; ============================================================
     ;; Routes
     ;; ============================================================
-
-    (define (param-or req name default)
-      ;; url-query-params already percent-decodes values (route lib).
-      (let ((p (assoc name (url-query-params (http-request-url req)))))
-        (cond ((and p (string? (cdr p))) (cdr p))
-              (else default))))
 
     (define (params-all req name)
       ;; Returns all query-string values for the given key (?topic=1&topic=2).
@@ -775,22 +771,15 @@
       (router-add! router "POST" "/tracker/:id/edit"
         (require-auth auth
                       (lambda (req params)
-                        (make-http-response
-                         302
-                         (list (cons "Location"
-                                     (string-append "/tracker?edit="
-                                                    (params-ref params "id"))))
-                         ""))))
+                        (http-see-other (string-append "/tracker?edit="
+                                                    (params-ref params "id"))))))
 
       (router-add! router "POST" "/tracker/:id/delete"
         (require-auth auth
                       (lambda (req params)
                         (let ((id (string->number (params-ref params "id"))))
                           (when id (delete-entry! cfg id))
-                          (make-http-response
-                           302
-                           (list (cons "Location" (flash-url "/tracker" "deleted")))
-                           "")))))
+                          (http-see-other (flash-url "/tracker" "deleted"))))))
 
       ;; --- CSV export ---
       (router-add! router "GET" "/tracker/export.csv"
@@ -848,21 +837,14 @@
                           (cond ((string=? name "")
                                  (render-error 400 "Name ist erforderlich."))
                                 (else (create-topic! cfg name)
-                                      (make-http-response
-                                       302
-                                       (list
-                                        (cons "Location" (flash-url "/tracker/topics" "added")))
-                                       "")))))))
+                                      (http-see-other (flash-url "/tracker/topics" "added"))))))))
 
       (router-add! router "POST" "/tracker/topics/:id/archive"
         (require-auth auth
                       (lambda (req params)
                         (let ((id (string->number (params-ref params "id"))))
                           (when id (toggle-topic-archived! cfg id))
-                          (make-http-response
-                           302
-                           (list (cons "Location" (flash-url "/tracker/topics" "saved")))
-                           "")))))
+                          (http-see-other (flash-url "/tracker/topics" "saved"))))))
 
       (router-add! router "POST" "/tracker/topics/:id/delete"
         (require-auth auth
@@ -870,7 +852,4 @@
                         (let ((id (string->number (params-ref params "id"))))
                           (when id
                             (guard (exn (#t #f)) (delete-topic! cfg id)))
-                          (make-http-response
-                           302
-                           (list (cons "Location" (flash-url "/tracker/topics" "deleted")))
-                           ""))))))))
+                          (http-see-other (flash-url "/tracker/topics" "deleted")))))))))

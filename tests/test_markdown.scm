@@ -3,11 +3,9 @@
 ;; relies on — escaping, safe link schemes, lists (incl. nesting).
 
 (import (scheme base)
-        (scheme process-context)
         (srfi 13))
 
-(import (srfi 64)
-        (scm markdown)
+(import (scm markdown)
         (scm test))
 
 ;; dabsite historically called this `render-markdown`; keep the alias so the
@@ -79,5 +77,3 @@
     (test-assert "escaped" (contains? h "&lt;script&gt;"))))
 
 (test-end "markdown")
-
-(exit (if (= 0 (last-run-failed-tests)) 0 1))

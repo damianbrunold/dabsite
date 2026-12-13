@@ -10,7 +10,7 @@ Layout
   /etc/default/dabsite            optional: JAVA_OPTS="-Xmx512m"
   /var/lib/dabsite/files          uploaded files (content-addressed)
   /usr/bin/dabsite-admin          runs a tool from app/bin, e.g.
-                                    dabsite-admin hash-passphrase 'passphrase'
+                                    dabsite-admin hash-passphrase   (asks, no echo)
                                     dabsite-admin gen-passphrase
 
 Services
@@ -25,7 +25,8 @@ First install
        sudo -u postgres createdb -O dabsite dabsite
   2. Edit /etc/dabsite/config.scm: db-password (and db-user/db-name if
      different), auth-passphrase-hash from
-       dabsite-admin hash-passphrase 'your passphrase'
+       dabsite-admin hash-passphrase
+     (it asks for the passphrase twice, without echo)
      cookie-secret is already filled with a fresh random secret.
   3. sudo systemctl start dabsite dabsite-health.timer dabsite-restart.timer
      The schema migrations run on start: journalctl -u dabsite -f

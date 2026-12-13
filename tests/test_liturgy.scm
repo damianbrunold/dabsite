@@ -1,12 +1,10 @@
 ;; Unit tests for (dabsite liturgy) — the church year.
 
 (import (scheme base)
-        (scheme process-context)
         (scm module))
 (module-search-path! (cons "src" (module-search-path)))
 
-(import (srfi 64)
-        (scm test)
+(import (scm test)
         (dabsite liturgy))
 
 (test-runner-factory scm-test-runner)

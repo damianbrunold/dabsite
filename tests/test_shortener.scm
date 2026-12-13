@@ -1,12 +1,10 @@
 ;; Unit tests for (dabsite shortener) — pure-scheme helpers only.
 
 (import (scheme base)
-        (scheme process-context)
         (scm module))
 (module-search-path! (cons "src" (module-search-path)))
 
-(import (srfi 64)
-        (scm test)
+(import (scm test)
         (dabsite shortener))
 
 (test-runner-factory scm-test-runner)
@@ -45,5 +43,3 @@
                         (else (loop (+ i 1) (cons c seen)))))))))
 
 (test-end "shortener")
-
-(exit (if (= 0 (last-run-failed-tests)) 0 1))

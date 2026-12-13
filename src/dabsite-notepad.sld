@@ -9,7 +9,7 @@
           (scm markdown)
           (scm net http forms)
           (scm net http request)
-          (except (scm net http response) html-response)
+          (scm net http response)
           (scm net http route)
           (dabsite auth)
           (dabsite db)
@@ -217,7 +217,7 @@
                                        ,@(map note-list-row-sxml notes)))))))
         (html-response (render-page req auth
                                     '((title . "Notizen") (active . notes))
-                                    (html->string body)))))
+                                    body))))
 
     (define (render-view req auth cfg name)
       (let ((note (note-by-name cfg name)))
@@ -275,7 +275,7 @@
                                        (cons 'title
                                              (string-append "Notiz " name))
                                        (cons 'active 'notes))
-                                      (html->string page-body))))))))
+                                      page-body)))))))
 
     (define (render-edit-form req auth name body err)
       (let* ((new? (string=? name ""))
@@ -344,7 +344,7 @@
                                        (string-append "Bearbeiten: " name)))
                                      (cons 'active 'notes)
                                      (cons 'body-class "editor full-editor"))
-                                    (html->string page-body)))))
+                                    page-body))))
 
     (define (handle-create req params cfg auth)
       (let* ((form (http-request-form req))
@@ -359,10 +359,7 @@
                                  (string-append "Eine Notiz namens «" name
                                                 "» gibt es schon.")))
               (else (create-note! cfg name body)
-                    (make-http-response
-                     302
-                     (list (cons "Location" (flash-url (string-append "/notes/" name) "saved")))
-                     "")))))
+                    (http-see-other (flash-url (string-append "/notes/" name) "saved"))))))
 
     (define (handle-edit req params cfg auth)
       (let* ((name (params-ref params "name"))
@@ -371,15 +368,12 @@
         (cond ((not (note-exists? cfg name))
                (render-error 404 "Notiz nicht gefunden."))
               (else (update-note! cfg name body)
-                    (make-http-response
-                     302
-                     (list (cons "Location" (flash-url (string-append "/notes/" name) "saved")))
-                     "")))))
+                    (http-see-other (flash-url (string-append "/notes/" name) "saved"))))))
 
     (define (handle-delete req params cfg auth)
       (let ((name (params-ref params "name")))
         (delete-note! cfg name)
-        (make-http-response 302 (list (cons "Location" (flash-url "/notes" "deleted"))) "")))
+        (http-see-other (flash-url "/notes" "deleted"))))
 
     ;; --- route registration ---
 

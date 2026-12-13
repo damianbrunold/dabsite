@@ -2,7 +2,8 @@
   (import (scheme base)
           (scm log)
           (scm net http middleware)
-          (except (scm net http response) html-response)
+          (scm net http request)
+          (scm net http response)
           (scm net http route)
           (scm net http server)
           (scm net http static)
@@ -82,6 +83,30 @@
 
     ;; ---------------- entry point ----------------
 
+;; Forms may only be posted from the site's own pages. The SameSite
+    ;; cookie already keeps other sites' forms from acting as the owner;
+    ;; this also covers the public forms and sibling subdomains. Browsers
+    ;; say where a request comes from in Sec-Fetch-Site; clients that
+    ;; send none (old browsers, curl) are let through.
+    (define (with-same-origin-posts handler)
+      (lambda (req)
+        (let ((site (http-request-header req "Sec-Fetch-Site")))
+          (if (and (string=? (http-request-method req) "POST")
+                   site
+                   (not (member site '("same-origin" "none"))))
+              (render-error 403 "Dieses Formular kam nicht von dieser Seite.")
+              (handler req)))))
+
+    ;; Over HTTPS (secure-cookies? says the site is served that way),
+    ;; browsers are told to use nothing else for a year, so a first
+    ;; plain-HTTP request can't be intercepted to steal the passphrase.
+    (define (with-hsts on? handler)
+      (if on?
+          (with-response-headers
+           handler
+           '(("Strict-Transport-Security" . "max-age=31536000")))
+          handler))
+
     (define (serve port host static-dir files-dir db-cfg auth secure-cookies?)
       (let
           ((router (build-router static-dir files-dir db-cfg auth
@@ -101,11 +126,15 @@
         ;; or styles.
         (serve-forever port
                        (with-access-log
-                           (with-security-headers
-                               (with-error-handler (router->handler router)
-                                 (lambda (req)
-                                   (render-error 500
-                                                 "Something went wrong.")))))
+                           (with-hsts
+                            secure-cookies?
+                            (with-security-headers
+                                (with-error-handler
+                                    (with-same-origin-posts
+                                     (router->handler router))
+                                  (lambda (req)
+                                    (render-error 500
+                                                  "Da ist etwas schiefgegangen."))))))
                        0
                        host
                        300000 ; read-timeout-ms (5 min, room for slow uploads)

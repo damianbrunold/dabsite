@@ -1,11 +1,12 @@
 (define-library (dabsite grocery)
   (import (scheme base)
+          (only (scm string) string-split-char)
           (except (srfi 1) delete!)
           (srfi 13)
           (scm database postgres)
           (scm html builder)
           (scm net http forms)
-          (except (scm net http response) html-response)
+          (scm net http response)
           (scm net http route)
           (dabsite auth)
           (dabsite db)
@@ -22,14 +23,6 @@
     ;;               default shop: all items, alphabetical)
     ;;   entries   — qty + bought flag, unique (list, item)
     ;; ============================================================
-
-    (define (string-split-comma s)
-      (let ((n (string-length s)))
-        (let loop ((i 0) (start 0) (acc '()))
-          (cond ((= i n) (reverse (cons (substring s start n) acc)))
-                ((char=? (string-ref s i) #\,)
-                 (loop (+ i 1) (+ i 1) (cons (substring s start i) acc)))
-                (else (loop (+ i 1) start acc))))))
 
     ;; ---- items ----
 
@@ -364,7 +357,7 @@
                                         (cons 'body-class "grocery-page")
                                         ;; small actions update in place
                                         (cons 'live #t))
-                                  (html->string body))))
+                                  body)))
 
     ;; ---- landing ----
 
@@ -750,8 +743,6 @@
     ;; Routes
     ;; ============================================================
 
-    (define (redirect to)
-      (make-http-response 302 (list (cons "Location" to)) ""))
 
     (define (install-grocery-routes! router cfg auth)
 
@@ -771,14 +762,14 @@
                                (name (string-trim-both
                                       (form-ref form "name" ""))))
                           (unless (string=? name "") (create-item! cfg name))
-                          (redirect (flash-url "/grocery/items" "added"))))))
+                          (http-see-other (flash-url "/grocery/items" "added"))))))
 
       (router-add! router "POST" "/grocery/items/:id/delete"
         (require-auth auth
                       (lambda (req params)
                         (let ((id (string->number (params-ref params "id"))))
                           (when id (delete-item! cfg id))
-                          (redirect (flash-url "/grocery/items" "deleted"))))))
+                          (http-see-other (flash-url "/grocery/items" "deleted"))))))
 
       ;; -- shops admin --
       (router-add! router "GET" "/grocery/shops"
@@ -791,14 +782,14 @@
                                (name (string-trim-both
                                       (form-ref form "name" ""))))
                           (unless (string=? name "") (create-shop! cfg name))
-                          (redirect (flash-url "/grocery/shops" "added"))))))
+                          (http-see-other (flash-url "/grocery/shops" "added"))))))
 
       (router-add! router "POST" "/grocery/shops/:id/delete"
         (require-auth auth
                       (lambda (req params)
                         (let ((id (string->number (params-ref params "id"))))
                           (when id (delete-shop! cfg id))
-                          (redirect (flash-url "/grocery/shops" "deleted"))))))
+                          (http-see-other (flash-url "/grocery/shops" "deleted"))))))
 
       (router-add! router "POST" "/grocery/shops/:id/rename"
         (require-auth auth
@@ -809,7 +800,7 @@
                                       (form-ref form "name" ""))))
                           (when (and id (not (string=? name "")))
                             (rename-shop! cfg id name))
-                          (redirect (flash-url (string-append "/grocery/shops/"
+                          (http-see-other (flash-url (string-append "/grocery/shops/"
                                                    (number->string id)) "renamed"))))))
 
       ;; -- shop order --
@@ -828,7 +819,7 @@
                               (iid (string->number
                                     (params-ref params "item_id"))))
                           (when (and sid iid) (add-item-to-shop! cfg sid iid))
-                          (redirect (string-append "/grocery/shops/"
+                          (http-see-other (string-append "/grocery/shops/"
                                                    (number->string sid)))))))
 
       (router-add! router "POST" "/grocery/shops/:id/items/:item_id/remove"
@@ -839,7 +830,7 @@
                                     (params-ref params "item_id"))))
                           (when (and sid iid)
                             (remove-item-from-shop! cfg sid iid))
-                          (redirect (string-append "/grocery/shops/"
+                          (http-see-other (string-append "/grocery/shops/"
                                                    (number->string sid)))))))
 
       (router-add! router "POST" "/grocery/shops/:id/items/:item_id/up"
@@ -850,7 +841,7 @@
                                     (params-ref params "item_id"))))
                           (when (and sid iid)
                             (swap-shop-positions! cfg sid iid 'up))
-                          (redirect (string-append "/grocery/shops/"
+                          (http-see-other (string-append "/grocery/shops/"
                                                    (number->string sid)))))))
 
       (router-add! router "POST" "/grocery/shops/:id/reorder"
@@ -862,7 +853,7 @@
                                (parts (filter
                                        (lambda (s) (not (string=? s "")))
                                        (map string-trim-both
-                                            (string-split-comma raw))))
+                                            (string-split-char raw #\,))))
                                (ids (filter-map string->number parts)))
                           (when (and sid (pair? ids))
                             (set-shop-order! cfg sid ids))
@@ -876,7 +867,7 @@
                                     (params-ref params "item_id"))))
                           (when (and sid iid)
                             (swap-shop-positions! cfg sid iid 'down))
-                          (redirect (string-append "/grocery/shops/"
+                          (http-see-other (string-append "/grocery/shops/"
                                                    (number->string sid)))))))
 
       ;; -- lists --
@@ -888,7 +879,7 @@
                                (sid (and (not (string=? raw ""))
                                          (string->number raw)))
                                (id (create-list! cfg sid)))
-                          (redirect (string-append "/grocery/lists/"
+                          (http-see-other (string-append "/grocery/lists/"
                                                    (number->string id)))))))
 
       (router-add! router "GET" "/grocery/lists/:id"
@@ -904,14 +895,14 @@
                       (lambda (req params)
                         (let ((id (string->number (params-ref params "id"))))
                           (when id (delete-list! cfg id))
-                          (redirect (flash-url "/grocery" "deleted"))))))
+                          (http-see-other (flash-url "/grocery" "deleted"))))))
 
       (router-add! router "POST" "/grocery/lists/:id/clear-bought"
         (require-auth auth
                       (lambda (req params)
                         (let ((id (string->number (params-ref params "id"))))
                           (when id (clear-bought! cfg id))
-                          (redirect (flash-url (string-append "/grocery/lists/"
+                          (http-see-other (flash-url (string-append "/grocery/lists/"
                                                    (number->string id)) "cleared"))))))
 
       (router-add! router "POST" "/grocery/lists/:id/add/:item_id"
@@ -921,7 +912,7 @@
                               (iid (string->number
                                     (params-ref params "item_id"))))
                           (when (and lid iid) (add-or-inc! cfg lid iid))
-                          (redirect (string-append "/grocery/lists/"
+                          (http-see-other (string-append "/grocery/lists/"
                                                    (number->string lid)))))))
 
       (router-add! router "POST" "/grocery/lists/:id/entries/:eid/toggle"
@@ -931,7 +922,7 @@
                               (eid (string->number
                                     (params-ref params "eid"))))
                           (when eid (toggle-bought! cfg eid))
-                          (redirect (string-append "/grocery/lists/"
+                          (http-see-other (string-append "/grocery/lists/"
                                                    (number->string lid)))))))
 
       (router-add! router "POST" "/grocery/lists/:id/entries/:eid/dec"
@@ -941,7 +932,7 @@
                               (eid (string->number
                                     (params-ref params "eid"))))
                           (when eid (dec-entry! cfg eid))
-                          (redirect (string-append "/grocery/lists/"
+                          (http-see-other (string-append "/grocery/lists/"
                                                    (number->string lid)))))))
 
       (router-add! router "POST" "/grocery/lists/:id/entries/:eid/delete"
@@ -951,7 +942,7 @@
                               (eid (string->number
                                     (params-ref params "eid"))))
                           (when eid (delete-entry! cfg eid))
-                          (redirect (string-append "/grocery/lists/"
+                          (http-see-other (string-append "/grocery/lists/"
                                                    (number->string lid)))))))
 
       (router-add! router "POST" "/grocery/lists/:id/reorder"
@@ -963,7 +954,7 @@
                                (parts (filter
                                        (lambda (s) (not (string=? s "")))
                                        (map string-trim-both
-                                            (string-split-comma raw))))
+                                            (string-split-char raw #\,))))
                                (ids (filter-map string->number parts)))
                           (when (and lid (pair? ids))
                             (set-list-order! cfg lid ids))
@@ -978,6 +969,6 @@
                                       (form-ref form "name" ""))))
                           (when (and lid (not (string=? name "")))
                             (add-adhoc! cfg lid name))
-                          (redirect (string-append
+                          (http-see-other (string-append
                                      "/grocery/lists/"
                                      (number->string lid))))))))))

@@ -6,7 +6,7 @@
           (scm html builder)
           (scm markdown)
           (scm net http forms)
-          (except (scm net http response) html-response)
+          (scm net http response)
           (scm net http route)
           (dabsite auth)
           (dabsite db)
@@ -128,7 +128,7 @@
                                       (list (cons 'title title)
                                             (cons 'active active)
                                             (cons 'lang "de"))
-                                      (html->string body))))))))
+                                      body)))))))
 
     ;; retry: #f, or (title format source error) to show the editor again
     ;; with what was sent and why it was not saved.
@@ -203,7 +203,7 @@
                                       'active
                                       (if (string=? slug "home") 'home #f))
                                      (cons 'body-class "editor full-editor"))
-                                    (html->string body)))))
+                                    body))))
 
     (define (page-row-sxml row)
       (let* ((slug (page-field row "slug"))
@@ -261,7 +261,7 @@
                                        ,@(map page-row-sxml rows)))))))
         (html-response (render-page req auth
                                     '((title . "Seiten") (active . pages))
-                                    (html->string body)))))
+                                    body))))
 
     (define (delete-page! cfg slug)
       (with-db cfg
@@ -280,14 +280,9 @@
                                     "Bitte einen Titel angeben."))
             (begin
               (save-page! cfg slug title format source)
-              (make-http-response 302
-                                  (list
-                                   (cons
-                                    "Location"
-                                    (flash-url (if (string=? slug "home")
+              (http-see-other (flash-url (if (string=? slug "home")
                                         "/"
-                                        (string-append "/p/" slug)) "saved")))
-                                  "")))))
+                                        (string-append "/p/" slug)) "saved"))))))
 
     ;; --- route registration ---
 
@@ -333,12 +328,7 @@
                                  (render-index req auth cfg
                                                (list slug
                                                      "Das Kürzel darf nur a-z, 0-9, - und _ enthalten (1–40 Zeichen).")))
-                                (else (make-http-response
-                                       302
-                                       (list
-                                        (cons "Location"
-                                              (string-append "/edit/" slug)))
-                                       "")))))))
+                                (else (http-see-other (string-append "/edit/" slug))))))))
 
       (router-add! router "POST" "/pages/:slug/delete"
         (require-auth auth
@@ -350,7 +340,4 @@
                                  (render-error 400
                                                "Die Startseite kann nicht gelöscht werden."))
                                 (else (delete-page! cfg slug)
-                                      (make-http-response
-                                       302
-                                       (list (cons "Location" (flash-url "/pages" "deleted")))
-                                       ""))))))))))
+                                      (http-see-other (flash-url "/pages" "deleted")))))))))))

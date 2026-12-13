@@ -396,6 +396,23 @@ nav.top ul.links a {
 
 nav.top ul.links a:hover { background: var(--bg); }
 
+nav.top ul.links li.sep {
+    border-top: 1px solid var(--border);
+    margin-top: 0.3rem;
+    padding-top: 0.3rem;
+}
+nav.top ul.links button.menu-action {
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: none;
+    color: var(--fg-muted);
+    padding: 0.4rem 0.75rem;
+    border-radius: 4px;
+}
+nav.top ul.links button.menu-action:hover { filter: none; background: var(--bg); color: var(--fg); }
+
 nav.top ul.links a.active {
     background: var(--accent);
     color: var(--accent-fg);

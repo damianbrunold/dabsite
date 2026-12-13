@@ -1,23 +1,27 @@
 ;; Unit tests for (dabsite files) — pure helpers only.
 
 (import (scheme base)
-        (scheme process-context)
         (scm module))
 (module-search-path! (cons "src" (module-search-path)))
 
-(import (srfi 64)
-        (scm test)
+(import (scm test)
         (dabsite files))
 
 (test-runner-factory scm-test-runner)
 (test-begin "files")
 
-(test-group "mime-from-name"
-  (test-equal "image/png" (mime-from-name "icon.png"))
-  (test-equal "image/jpeg" (mime-from-name "PHOTO.JPG"))
-  (test-equal "application/pdf" (mime-from-name "doc.pdf"))
-  (test-equal "application/octet-stream" (mime-from-name "weird"))
-  (test-equal "text/plain; charset=utf-8" (mime-from-name "notes.txt")))
+(test-group "served-type"
+  ;; shown in the browser
+  (test-equal "image/png" (served-type "icon.png"))
+  (test-equal "image/jpeg" (served-type "PHOTO.JPG"))
+  (test-equal "application/pdf" (served-type "doc.pdf"))
+  (test-equal "text/plain; charset=utf-8" (served-type "notes.txt"))
+  ;; never shown: could run script on the site's origin
+  (test-eqv #f (served-type "x.svg"))
+  (test-eqv #f (served-type "x.html"))
+  (test-eqv #f (served-type "x.js"))
+  (test-eqv #f (served-type "x.xml"))
+  (test-eqv #f (served-type "weird")))
 
 (test-group "safe-public-name"
   (test-equal "x.png" (safe-public-name "x.png"))
@@ -35,5 +39,3 @@
   (test-eqv #f (safe-public-name "x\"y.png")))
 
 (test-end "files")
-
-(exit (if (= 0 (last-run-failed-tests)) 0 1))

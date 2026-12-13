@@ -1,12 +1,10 @@
 ;; Unit tests for (dabsite tracker) — pure-scheme helpers only.
 
 (import (scheme base)
-        (scheme process-context)
         (scm module))
 (module-search-path! (cons "src" (module-search-path)))
 
-(import (srfi 64)
-        (scm test)
+(import (scm test)
         (dabsite tracker))
 
 (test-runner-factory scm-test-runner)
@@ -51,7 +49,8 @@
 (test-group "csv-row"
   (test-equal "a,b,c\r\n" (csv-row '("a" "b" "c")))
   (test-equal "\"a,1\",\"b\"\"2\",c\r\n" (csv-row '("a,1" "b\"2" "c")))
-  (test-equal "\r\n" (csv-row '())))
+  (test-equal "\r\n" (csv-row '()))
+  (test-equal "formula defused" "'=1+2,'-x,a-b\r\n" (csv-row '("=1+2" "-x" "a-b"))))
 
 (test-group "split-topics"
   (test-equal '() (split-topics ""))
@@ -66,5 +65,3 @@
   (test-equal '("work" "home") (split-topics "Work, home, work, HOME")))
 
 (test-end "tracker")
-
-(exit (if (= 0 (last-run-failed-tests)) 0 1))

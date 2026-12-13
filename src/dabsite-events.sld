@@ -3,10 +3,8 @@
           (scheme cxr)
           (except (srfi 1) delete!)
           (srfi 13)
-          (scm html builder)
           (scm net http forms)
-          (scm net http request)
-          (except (scm net http response) html-response)
+          (scm net http response)
           (scm net http route)
           (dabsite auth)
           (dabsite util)
@@ -220,7 +218,7 @@
                                   (list (cons 'title title)
                                         (cons 'active 'events)
                                         (cons 'body-class "events-page"))
-                                  (html->string body))))
+                                  body)))
 
     (define (indicator-button kind)
       (let ((key (car kind))
@@ -686,12 +684,6 @@
     ;; Routes
     ;; ============================================================
 
-    (define (param-or req name default)
-      ;; url-query-params already percent-decodes values (route lib).
-      (let ((p (assoc name (url-query-params (http-request-url req)))))
-        (cond ((and p (string? (cdr p))) (cdr p))
-              (else default))))
-
     (define (install-events-routes! router cfg auth)
 
       (router-add! router "GET" "/events"
@@ -720,7 +712,7 @@
                                           ((indicator)
                                            (insert-event! cfg kind when-s #f
                                                           #f #f notes)
-                                           (redirect-to (flash-url "/events" "recorded")))
+                                           (http-see-other (flash-url "/events" "recorded")))
                                           ((bp)
                                            (let
                                                ((sys (parse-systolic v1-raw))
@@ -743,7 +735,7 @@
                                                               dia
                                                               (or pul #f)
                                                               notes)
-                                               (redirect-to (flash-url "/events" "recorded"))))))
+                                               (http-see-other (flash-url "/events" "recorded"))))))
                                           ((weight)
                                            (let ((w (parse-weight v1-raw)))
                                              (cond
@@ -753,7 +745,7 @@
                                               (else
                                                (insert-event! cfg kind when-s
                                                               w #f #f notes)
-                                               (redirect-to
+                                               (http-see-other
                                                 "/events")))))))))))))
 
       (router-add! router "POST" "/events/:id/delete"
@@ -761,7 +753,7 @@
                       (lambda (req params)
                         (let ((id (string->number (params-ref params "id"))))
                           (when id (delete-event! cfg id))
-                          (redirect-to (flash-url "/events" "deleted"))))))
+                          (http-see-other (flash-url "/events" "deleted"))))))
 
       (router-add! router "GET" "/events/report"
         (require-auth auth
@@ -793,7 +785,4 @@
                                        view
                                        (and
                                         avg
-                                        (exact (max 0 (round avg))))))))))))
-
-    (define (redirect-to path)
-      (make-http-response 302 (list (cons "Location" path)) ""))))
+                                        (exact (max 0 (round avg))))))))))))))

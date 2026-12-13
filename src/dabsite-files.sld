@@ -11,16 +11,17 @@
           (scm log)
           (scm net http multipart)
           (scm net http request)
-          (except (scm net http response) html-response)
+          (scm net http response)
           (scm net http route)
+          (scm net http static)
           (dabsite auth)
           (dabsite db)
           (dabsite util)
           (dabsite views))
   (export install-files-routes!
           ;; exposed for tests
-          mime-from-name
-          safe-public-name)
+          safe-public-name
+          served-type)
   (begin
 
     ;; ============================================================
@@ -36,37 +37,34 @@
     ;; against memory exhaustion via giant uploads.
     (define max-upload-bytes (* 25 1024 1024))
 
-    ;; ---- mime helpers ----
+    ;; ---- serving types ----
+    ;;
+    ;; Uploads are served on the site's own origin, so what a browser may
+    ;; do with them matters: an uploaded HTML, SVG or JavaScript file must
+    ;; never run as part of the site. The type therefore comes from the
+    ;; file name's extension (never from what the uploading browser
+    ;; claimed), only these types are shown in the browser, everything
+    ;; else is a download (application/octet-stream), and every file
+    ;; response carries a sandbox CSP.
 
-    (define mime-from-name mime-from-path)
+    (define inline-types
+      '("image/png" "image/jpeg" "image/gif" "image/webp" "image/avif"
+        "application/pdf"))
 
-    (define (image-mime? mime)
-      (and (string? mime) (string-prefix? "image/" mime)))
+    ;; The type a file is shown as, or #f: a download.
+    (define (served-type name)
+      (let ((t (mime-type (or name ""))))
+        (and (or (member t inline-types)
+                 (string-prefix? "audio/" t)
+                 (string-prefix? "video/" t)
+                 (string-prefix? "text/plain" t))
+             t)))
 
-    ;; Allowlist of MIME prefixes we trust the browser to render inline.
-    ;; Anything else gets served as an attachment with a generic type so
-    ;; a maliciously-typed upload can't run scripts in our origin.
-    (define (inline-safe-mime? mime)
-      (and (string? mime)
-           (or (string-prefix? "image/" mime)
-               (string=? mime "application/pdf")
-               (string-prefix? "audio/" mime)
-               (string-prefix? "video/" mime))))
-
-    (define (safe-content-type mime name)
-      ;; Strip any CR/LF/NUL the upload may have placed in the mime type
-      ;; (defence in depth — the HTTP server now sanitises too).
-      (let ((clean (header-clean (or mime ""))))
-        (if (string=? clean "") (mime-from-name (or name "")) clean)))
-
-    (define (content-disposition mime name)
-      ;; Always include a filename for browser save-as. Inline only for
-      ;; the allowlist; everything else forces a download.
-      (let* ((disp (if (inline-safe-mime? mime) "inline" "attachment"))
-             (clean-name (header-clean (or name ""))))
-        (string-append disp "; filename=\""
-                       (filename-escape clean-name)
-                       "\"")))
+    ;; No scripts, no plugins, no forms; images and media may load (a
+    ;; video's own poster, a text file's styles). The browsers' PDF
+    ;; viewers do not work in a sandbox, so PDFs keep the site's CSP.
+    (define file-csp
+      "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'")
 
     (define (header-clean s)
       ;; Strip CR, LF, NUL — and any other control byte that has no
@@ -129,31 +127,6 @@
                             ((char=? (string-ref base 0) #\.) #f)
                             (else base)))))))
 
-    ;; ---- bytes <-> string ----
-
-    (define (bv->utf8-string bv)
-      ;; Decode a part body that we know is text (e.g. a checkbox value
-      ;; or a small form field) as UTF-8. Used for non-file parts.
-      (utf8->string bv))
-
-    (define (sha256-hex bv)
-      ;; (sha256-hash bv) -> bytevector; we want lowercase hex.
-      (let* ((h (sha256-hash bv))
-             (n (bytevector-length h))
-             (out (open-output-string)))
-        (let loop ((i 0))
-          (cond ((= i n) (get-output-string out))
-                (else (let* ((b (bytevector-u8-ref h i))
-                             (hi (quotient b 16))
-                             (lo (modulo b 16)))
-                        (write-char (nibble->char hi) out)
-                        (write-char (nibble->char lo) out)
-                        (loop (+ i 1))))))))
-
-    (define (nibble->char n)
-      (cond ((< n 10) (integer->char (+ (char->integer #\0) n)))
-            (else (integer->char (+ (char->integer #\a) (- n 10))))))
-
     ;; ---- blob store on disk ----
 
     (define (blob-path files-dir sha) (string-append files-dir "/" sha))
@@ -161,23 +134,50 @@
     (define (ensure-files-dir! files-dir)
       (unless (directory-exists? files-dir) (make-directory files-dir)))
 
+    ;; Written to a temporary name first and then moved into place, so a
+    ;; failed write never leaves a truncated blob under its final name
+    ;; (which later uploads of the same content would trust).
     (define (write-blob! files-dir sha bv)
       (ensure-files-dir! files-dir)
-      (let ((path (blob-path files-dir sha)))
+      (let ((path (blob-path files-dir sha))
+            (tmp (string-append (blob-path files-dir sha) ".part")))
         (cond ((file-exists? path) #t)
-              (else (let ((port (open-binary-output-file path)))
+              (else (let ((port (open-binary-output-file tmp)))
                       (write-bytevector bv port)
                       (close-output-port port)
+                      (move-file tmp path)
                       #t)))))
 
-    ;; The blob as a response body sent straight from the file, so large
-    ;; files never have to fit in memory (public ones can be fetched by
-    ;; anyone, many at once). 404 when the blob is missing on disk.
-    (define (blob-response files-dir sha headers)
-      (let ((path (blob-path files-dir sha)))
-        (if (file-exists? path)
-            (make-http-file-response 200 headers path)
-            (render-error 404 "Nicht gefunden."))))
+    ;; A stored file as a response, sent from disk (any size) with ETag
+    ;; / 304 and Range support (file-response). Shown in the browser only
+    ;; for served-type, otherwise a download; the sandbox CSP on top.
+    ;; 404 when the blob is missing on disk.
+    (define (blob-response req files-dir sha name cache-control)
+      (let ((path (blob-path files-dir sha))
+            (shown (served-type name))
+            (clean-name (header-clean (or name ""))))
+        (if (not (file-exists? path))
+            (render-error 404 "Nicht gefunden.")
+            (let ((resp (file-response
+                         path
+                         `((request . ,req)
+                           (cache-control . ,cache-control)
+                           (content-type . ,(or shown
+                                                "application/octet-stream"))
+                           ,@(if shown '() `((filename . ,clean-name)))))))
+              (http-response-with-headers
+               resp
+               (http-response-status resp)
+               (append (http-response-headers resp)
+                       (if shown
+                           `(("Content-Disposition"
+                              . ,(string-append "inline; filename=\""
+                                                (filename-escape clean-name)
+                                                "\"")))
+                           '())
+                       (if (equal? shown "application/pdf")
+                           '()
+                           `(("Content-Security-Policy" . ,file-csp)))))))))
 
     (define (refcount-blob cfg sha)
       (let
@@ -331,11 +331,13 @@
              (note (row-field f "note"))
              (created (row-field f "created"))
              (public? (string=? vis "public"))
-             (thumb (cond ((and public? (image-mime? mime))
+             (image? (let ((t (served-type name)))
+                       (and t (string-prefix? "image/" t))))
+             (thumb (cond ((and public? image?)
                            `(img (@ (src ,(string-append "/f/" name))
                                     (alt "")
                                     (loading "lazy"))))
-                          ((image-mime? mime)
+                          (image?
                            `(img (@ (src ,(string-append "/files/" id))
                                     (alt "")
                                     (loading "lazy"))))
@@ -415,14 +417,9 @@
                                     '((title . "Dateien")
                                       (active . files)
                                       (body-class . "wide files-page"))
-                                    (html->string body)))))
+                                    body))))
 
     ;; ---- request helpers ----
-
-    (define (param-or req name default)
-      ;; url-query-params already percent-decodes values (route lib).
-      (let ((p (assoc name (url-query-params (http-request-url req)))))
-        (if (and p (string? (cdr p))) (cdr p) default)))
 
     (define (find-part parts name)
       (let loop ((ps parts))
@@ -434,13 +431,13 @@
       ;; Decode the named part's body bytevector as UTF-8 text. Returns
       ;; #f if the part is missing.
       (let ((p (find-part parts name)))
-        (and p (bv->utf8-string (part-ref p 'body)))))
+        (and p (utf8->string (part-ref p 'body)))))
 
     ;; ---- upload pipeline (broken into stages to keep nesting shallow) ----
 
     (define (do-upload-store! cfg files-dir safe-name mime data note public?)
       (let* ((size (bytevector-length data))
-             (sha (sha256-hex data))
+             (sha (bytevector->hex (sha256-hash data)))
              (vis (if public? "public" "private")))
         (guard (exn (#t
                      (let* ((out (open-output-string))
@@ -461,7 +458,7 @@
                                    " B, "
                                    vis
                                    ")"))
-          (make-http-response 302 (list (cons "Location" (flash-url "/files" "uploaded"))) ""))))
+          (http-see-other (flash-url "/files" "uploaded")))))
 
     (define
         (do-upload-parsed cfg files-dir file-part name-override note public?)
@@ -471,9 +468,10 @@
         (if (not safe)
             (render-error 400 "Ungültiger Dateiname.")
             (let* ((mime-hdr (part-ref file-part 'content-type))
+                   ;; kept for the record only; serving goes by the name
                    (mime (if (non-empty-string? mime-hdr)
-                             mime-hdr
-                             (mime-from-name safe)))
+                             (header-clean mime-hdr)
+                             (mime-type safe)))
                    ;; The bytevector parser returns the part body as a
                    ;; bytevector already, so no per-byte conversion loop.
                    (data (part-ref file-part 'body)))
@@ -537,19 +535,12 @@
                                (f (and id (find-file-by-id cfg id))))
                           (cond ((not f)
                                  (render-error 404 "Datei nicht gefunden."))
-                                (else (let*
-                                          ((mime (row-field f "mime"))
-                                           (name (row-field f "name")))
-                                        (blob-response
-                                         files-dir
-                                         (row-field f "sha256")
-                                         (list
-                                          (cons "Content-Type"
-                                                (safe-content-type mime name))
-                                          (cons
-                                           "Content-Disposition"
-                                           (content-disposition mime
-                                                                name)))))))))))
+                                (else (blob-response
+                                       req
+                                       files-dir
+                                       (row-field f "sha256")
+                                       (row-field f "name")
+                                       "private, no-cache")))))))
 
       ;; ----- delete -----
       (router-add! router "POST" "/files/:id/delete"
@@ -566,10 +557,7 @@
                                   (when (file-exists? path)
                                     (guard (exn (#t #f))
                                       (delete-file path)))))))
-                          (make-http-response
-                           302
-                           (list (cons "Location" (flash-url "/files" "deleted")))
-                           "")))))
+                          (http-see-other (flash-url "/files" "deleted"))))))
 
       ;; ----- toggle visibility -----
       (router-add! router "POST" "/files/:id/visibility"
@@ -579,10 +567,7 @@
                           (when id
                             (guard (exn (#t #f))
                               (toggle-file-visibility! cfg id)))
-                          (make-http-response
-                           302
-                           (list (cons "Location" (flash-url "/files" "saved")))
-                           "")))))
+                          (http-see-other (flash-url "/files" "saved"))))))
 
       ;; ----- public hosting: /f/<name> -----
       (router-add! router "GET" "/f/:name"
@@ -594,17 +579,9 @@
             (cond ((not safe) (render-error 404 "Nicht gefunden."))
                   (else (let ((f (find-file-by-public-name cfg safe)))
                           (cond ((not f) (render-error 404 "Nicht gefunden."))
-                                (else (let*
-                                          ((mime (row-field f "mime"))
-                                           (name (row-field f "name")))
-                                        (blob-response
-                                         files-dir
-                                         (row-field f "sha256")
-                                         (list
-                                          (cons "Content-Type"
-                                                (safe-content-type mime name))
-                                          (cons
-                                           "Content-Disposition"
-                                           (content-disposition mime name))
-                                          (cons "Cache-Control"
-                                                "public, max-age=3600")))))))))))))))
+                                (else (blob-response
+                                       req
+                                       files-dir
+                                       (row-field f "sha256")
+                                       (row-field f "name")
+                                       "public, max-age=3600"))))))))))))

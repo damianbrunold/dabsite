@@ -25,7 +25,7 @@
                                     ("secure-cookies?" . "#t"))
                    (setup-hints
                     "create the PostgreSQL user and database (see /usr/share/doc/dabsite/README.Debian),"
-                    "set db-password, and auth-passphrase-hash from: dabsite-admin hash-passphrase 'passphrase'")
+                    "set db-password, and auth-passphrase-hash from: dabsite-admin hash-passphrase")
                    (recommends "postgresql")
                    (services "dabsite.service")
                    (timers "dabsite-health.timer" "dabsite-restart.timer")

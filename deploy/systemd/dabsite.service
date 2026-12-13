@@ -40,6 +40,23 @@ ProtectSystem=strict
 ProtectHome=yes
 UMask=0027
 ReadWritePaths=/var/lib/dabsite
+# No devices, kernel knobs, capabilities or namespaces; network only
+# over IP (the app, PostgreSQL, the feeds) and Unix sockets.
+# (MemoryDenyWriteExecute is left out: the JVM's JIT needs W+X pages.)
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target

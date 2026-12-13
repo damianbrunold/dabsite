@@ -1,15 +1,16 @@
 (define-library (dabsite diary)
   (import (scheme base)
+          (dabsite date)
+          (only (scm string) string-split-char)
           (scheme char)
           (only (srfi 1) filter iota)
           (srfi 13)
           (srfi 14)
           (scm database postgres)
-          (scm html builder)
           (scm net http forms)
           (scm net http multipart)
           (scm net http request)
-          (except (scm net http response) html-response)
+          (scm net http response)
           (scm net http route)
           (scm uri)
           (dabsite auth)
@@ -57,56 +58,13 @@
 
     ;; ---- dates ----
 
-    (define (pad2 n)
-      (if (< n 10) (string-append "0" (number->string n)) (number->string n)))
-
-    (define (leap? y)
-      (and (= 0 (modulo y 4))
-           (or (not (= 0 (modulo y 100))) (= 0 (modulo y 400)))))
-
-    (define (days-in-month y m)
-      (case m
-        ((1 3 5 7 8 10 12) 31)
-        ((4 6 9 11) 30)
-        (else (if (leap? y) 29 28))))
-
-    (define (valid-ymd? y m d)
-      (and (<= 1 y 9999) (<= 1 m 12) (<= 1 d (days-in-month y m))))
-
-    (define (ymd->iso ymd)
-      (let ((y (car ymd)))
-        (string-append (string-pad (number->string y) 4 #\0)
-                       "-"
-                       (pad2 (cadr ymd))
-                       "-"
-                       (pad2 (caddr ymd)))))
-
-    (define (ymd->dotted ymd)
-      (string-append (pad2 (caddr ymd))
-                     "."
-                     (pad2 (cadr ymd))
-                     "."
-                     (string-pad (number->string (car ymd)) 4 #\0)))
-
     (define (all-digits? s)
       (and (> (string-length s) 0) (string-every char-numeric? s)))
 
-    (define (iso->ymd s)
-      ;; "YYYY-MM-DD" -> (y m d), or #f unless a valid date.
-      (and (string? s)
-           (= (string-length s) 10)
-           (char=? (string-ref s 4) #\-)
-           (char=? (string-ref s 7) #\-)
-           (let ((ys (substring s 0 4))
-                 (ms (substring s 5 7))
-                 (ds (substring s 8 10)))
-             (and (all-digits? ys)
-                  (all-digits? ms)
-                  (all-digits? ds)
-                  (let ((y (string->number ys))
-                        (m (string->number ms))
-                        (d (string->number ds)))
-                    (and (valid-ymd? y m d) (list y m d)))))))
+    ;; the names this library has always used (and exports)
+    (define iso->ymd parse-iso-date)
+    (define ymd->iso format-date)
+    (define ymd->dotted format-dotted)
 
     (define (valid-iso-date? s) (and (iso->ymd s) #t))
 
@@ -185,15 +143,6 @@
                            (+ i 1))))
                 (else (write-char (string-ref s i) out) (loop (+ i 1)))))))
 
-    (define (split-lines s)
-      ;; Keeps empty lines; "a\n" is ("a" "").
-      (let loop ((i 0) (start 0) (acc '()))
-        (cond ((= i (string-length s))
-               (reverse (cons (substring s start i) acc)))
-              ((char=? (string-ref s i) #\newline)
-               (loop (+ i 1) (+ i 1) (cons (substring s start i) acc)))
-              (else (loop (+ i 1) start acc)))))
-
     (define (blank? line) (string=? (string-trim-both line) ""))
 
     (define (trim-blank-line-list lines)
@@ -227,7 +176,7 @@
     (define (trim-blank-lines s)
       "Drops blank lines at the start and end of s (and the final
        newline); the lines in between stay as they are."
-      (string-join (trim-blank-line-list (split-lines (normalize-newlines s)))
+      (string-join (trim-blank-line-list (string-split-char (normalize-newlines s) #\newline))
                    "\n"))
 
     (define (join-texts a b)
@@ -341,7 +290,7 @@
 
     (define (unwrap-text text width)
       "text with the line breaks that filling at width made removed."
-      (let loop ((ls (split-lines (normalize-newlines text)))
+      (let loop ((ls (string-split-char (normalize-newlines text) #\newline))
                  (cur #f)
                  (prev #f)
                  (acc '()))
@@ -369,7 +318,7 @@
        (an editor opened with a stamp, then saved without writing)."
       (let
           ((lines (trim-blank-line-list
-                   (split-lines (normalize-newlines body)))))
+                   (string-split-char (normalize-newlines body) #\newline))))
         (if (and (pair? lines)
                  (stamp-line? (list-ref lines (- (length lines) 1))))
             (string-join (trim-blank-line-list
@@ -415,7 +364,7 @@
        notes   -> list of informational messages."
       (let* ((default-year (and (pair? opts) (car opts)))
              (preamble-day (and (pair? opts) (pair? (cdr opts)) (cadr opts)))
-             (lines (list->vector (split-lines (normalize-newlines text))))
+             (lines (list->vector (string-split-char (normalize-newlines text) #\newline)))
              (n (vector-length lines))
              (header-at? (lambda (i)
                            (and (parse-header-parts (vector-ref lines i))
@@ -509,7 +458,7 @@
                                 (string-trim-both (vector-ref lines i))
                                 "\" hat kein Jahr (ein Standardjahr angeben)"))
                          (loop (cdr hs) year prev acc))
-                        ((not (valid-ymd? y m d))
+                        ((not (valid-date? y m d))
                          (err! (string-append
                                 (line-no i)
                                 ": \""
@@ -847,8 +796,6 @@
     ;; Views
     ;; ============================================================
 
-    (define (redirect to)
-      (make-http-response 302 (list (cons "Location" to)) ""))
 
     (define (page req auth title body . opt)
       (html-response (render-page req auth
@@ -860,7 +807,7 @@
                                      ,(if (pair? opt)
                                           (car opt)
                                           "diary-page")))
-                                  (html->string body))))
+                                  body)))
 
     (define (day-href day . suffix)
       (apply string-append "/diary/" day suffix))
@@ -1441,10 +1388,6 @@
     ;; Routes
     ;; ============================================================
 
-    (define (query-param req name)
-      (let ((p (assoc name (url-query-params (http-request-url req)))))
-        (and p (string? (cdr p)) (cdr p))))
-
     (define (with-day params proc)
       ;; proc gets the day from the URL when it is a valid ISO date
       (let ((day (params-ref params "day")))
@@ -1458,25 +1401,25 @@
       (router-add! router "GET" "/diary"
         (authed (lambda (req params)
                   (render-index req auth cfg
-                                (query-param req "q")
-                                (query-param req "month")
-                                (query-param req "before")
+                                (param-or req "q" #f)
+                                (param-or req "month" #f)
+                                (param-or req "before" #f)
                                 #f))))
 
       (router-add! router "GET" "/diary/today"
         (authed (lambda (req params)
-                  (redirect (day-href (db-today cfg) "/edit?stamp=1")))))
+                  (http-see-other (day-href (db-today cfg) "/edit?stamp=1")))))
 
       (router-add! router "GET" "/diary/go"
         (authed (lambda (req params)
-                  (let ((day (query-param req "day")))
-                    (redirect (if (valid-iso-date? day)
+                  (let ((day (param-or req "day" #f)))
+                    (http-see-other (if (valid-iso-date? day)
                                   (day-href day)
                                   "/diary"))))))
 
       (router-add! router "GET" "/diary/export"
         (authed (lambda (req params)
-                  (handle-export cfg (query-param req "year")))))
+                  (handle-export cfg (param-or req "year" #f)))))
 
       (router-add! router "GET" "/diary/import"
         (authed (lambda (req params) (render-import-form req auth #f))))
@@ -1497,8 +1440,8 @@
                   (with-day params
                     (lambda (day)
                       (render-edit req auth cfg day
-                                   (equal? (query-param req "stamp") "1")
-                                   (query-param req "from")))))))
+                                   (equal? (param-or req "stamp" #f) "1")
+                                   (param-or req "from" #f)))))))
 
       (router-add! router "POST" "/diary/:day/edit"
         (authed (lambda (req params)
@@ -1508,7 +1451,7 @@
                         (save-entry! cfg day
                                      (strip-dangling-stamp
                                       (form-ref form "body" "")))
-                        (redirect (flash-url (back-href day
+                        (http-see-other (flash-url (back-href day
                                              (form-ref form "from" "")) "saved"))))))))
 
       (router-add! router "POST" "/diary/:day/delete"
@@ -1516,4 +1459,4 @@
                   (with-day params
                     (lambda (day)
                       (delete-entry! cfg day)
-                      (redirect (flash-url "/diary" "deleted"))))))))))
+                      (http-see-other (flash-url "/diary" "deleted"))))))))))
