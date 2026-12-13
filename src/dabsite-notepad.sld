@@ -195,7 +195,6 @@
     (define (render-list-view req auth cfg q)
       (let* ((notes (list-notes cfg q))
              (body `((header (@ (class "list-head"))
-                             (h1 "Notes")
                              (form (@ (method "get")
                                       (action "/notes")
                                       (class "search"))

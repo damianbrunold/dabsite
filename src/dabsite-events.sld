@@ -366,7 +366,6 @@
              (indicators (filter (lambda (k) (eq? (cadddr k) 'indicator))
                                  event-kinds))
              (body `((header (@ (class "feeds-head"))
-                             (h1 "Events")
                              (a (@ (class "admin-link")
                                    (href "/events/report?kind=blutdruck"))
                                 "Blutdruck-Report")

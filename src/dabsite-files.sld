@@ -397,8 +397,7 @@
 
     (define (render-main req auth cfg q vis err)
       (let* ((files (list-files cfg q vis))
-             (body `((header (@ (class "feeds-head")) (h1 "Files"))
-                     ,(filter-form-sxml q vis)
+             (body `(,(filter-form-sxml q vis)
                      ,(upload-form-sxml err)
                      ,(files-list-sxml files))))
         (html-response (render-page req auth

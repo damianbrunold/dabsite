@@ -391,7 +391,6 @@
       (let* ((lists (list-lists cfg))
              (shops (list-shops cfg))
              (body `((header (@ (class "feeds-head"))
-                             (h1 "Grocery")
                              (a (@ (class "admin-link")
                                    (href "/grocery/items"))
                                 "items")

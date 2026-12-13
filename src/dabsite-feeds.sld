@@ -1026,9 +1026,7 @@
              (grouped (sort-grouped-by-cats by-cat cats))
              (unread (count-unread cfg))
              (body `((header (@ (class "feeds-head"))
-                             (h1 "Feeds "
-                                 (span (@ (class "qual"))
-                                       ,(if show-all? "archive" "unread")))
+                             (h1 ,(if show-all? "Archive" "Unread"))
                              ;; Cog: on narrow viewports it toggles the
                              ;; filters-wrap visibility via a pure-CSS pattern.
                              ;; The actual checkbox sits next to filters-wrap as

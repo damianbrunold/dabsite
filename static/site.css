@@ -107,8 +107,9 @@ button.linkish.danger {
 /* ----- top nav ----- */
 
 nav.top {
+    position: relative;
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     gap: 1rem;
     padding: 0.75rem 1rem;
@@ -122,20 +123,53 @@ nav.top .brand a {
     color: var(--fg);
 }
 
+/* Current area, next to the menu button. */
+nav.top .area {
+    font-weight: 600;
+    font-size: 1.1rem;
+    color: var(--fg);
+    text-decoration: none;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* The link list is a dropdown under the menu button at every width;
+ * the hidden checkbox (.nav-toggle) opens it. Fixed (not absolute) so
+ * it is anchored to the viewport: it never makes a short page scroll
+ * and is always fully visible. */
 nav.top ul.links {
     list-style: none;
     margin: 0;
-    padding: 0;
-    display: flex;
-    gap: 0.75rem;
-    flex: 1;
+    display: none;
+    flex-direction: column;
+    position: fixed;
+    top: 3.4rem;
+    left: 0.5rem;
+    min-width: 13rem;
+    padding: 0.4rem;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.15);
+    z-index: 30;
+    max-height: calc(100vh - 4rem);
+    max-height: calc(100dvh - 4rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
 }
 
+.nav-toggle:checked ~ ul.links { display: flex; }
+
 nav.top ul.links a {
+    display: block;
     text-decoration: none;
-    padding: 0.25rem 0.5rem;
+    padding: 0.4rem 0.75rem;
     border-radius: 4px;
 }
+
+nav.top ul.links a:hover { background: var(--bg); }
 
 nav.top ul.links a.active {
     background: var(--accent);
@@ -503,6 +537,10 @@ header.feeds-head {
 }
 
 header.feeds-head h1 { margin: 0; flex: 1; }
+/* Area start pages have no title (the nav names the area): their
+ * header holds only actions, kept at the right as before. */
+header.feeds-head:not(:has(> h1)),
+header.list-head:not(:has(> h1)) { justify-content: flex-end; }
 header.feeds-head h1 .qual { font-weight: 400; color: var(--fg-muted); font-size: 0.9em; }
 
 form.feed-filters {
@@ -1219,9 +1257,7 @@ form.poll-form .choice.no    input[type=radio]:checked + span { color: var(--dan
     align-items: center;
     cursor: pointer;
     /* Push the toggle (and the .auth block after it) to the right edge
-     * of nav.top. When the link list is present its `flex: 1` already
-     * does this; for the unauthed page there is no link list, so the
-     * auto-margin acts as the spacer. */
+     * of nav.top. */
     margin-left: auto;
 }
 
@@ -1563,13 +1599,18 @@ ul.grocery-items button.add-btn[disabled] .name { color: var(--fg-muted); }
  * than the viewport.
  * ============================================================ */
 
-/* Hamburger nav: visible only on mobile (see media query below). The
- * <input type=checkbox> is hidden but its :checked state drives the
- * sibling ul.links visibility on mobile via the general-sibling combinator. */
-nav.top { position: relative; }
-
+/* Menu button (hamburger). The <input type=checkbox> is hidden but its
+ * :checked state drives the sibling ul.links via the general-sibling
+ * combinator. */
 .nav-toggle { display: none; }
-.nav-hamburger { display: none; cursor: pointer; padding: 0.25rem; border-radius: 4px; }
+.nav-hamburger {
+    display: inline-block;
+    cursor: pointer;
+    padding: 0.25rem;
+    border-radius: 4px;
+    flex: none;
+}
+.nav-hamburger:hover { background: var(--bg); }
 .nav-hamburger .hamburger {
     display: inline-block;
     width: 1.4rem;
@@ -1592,12 +1633,11 @@ nav.top { position: relative; }
     body.feeds-page main { padding: 0.75rem 0.75rem 2rem; }
     main { padding: 1rem 0.75rem 3rem; }
 
-    /* Header row: brand on the left, hamburger on the right, theme +
-     * auth flow inline. */
+    /* Header row: menu button and area (or brand) on the left, theme
+     * + auth on the right. */
     nav.top {
         gap: 0.5rem;
         padding: 0.5rem 0.75rem;
-        flex-wrap: nowrap;
     }
     nav.top .brand { flex: 1; min-width: 0; }
     nav.top .brand a {
@@ -1608,36 +1648,16 @@ nav.top { position: relative; }
         display: block;
     }
 
-    /* Show the hamburger label, collapse the link list into a vertical
-     * dropdown that overlays the page when the checkbox is :checked. */
-    .nav-hamburger { display: inline-block; }
+    /* The dropdown spans the viewport, under the shorter nav row. */
     nav.top ul.links {
-        display: none;
-        /* Fixed (not absolute) so the dropdown is anchored to the
-         * viewport and visible regardless of how short the page
-         * content is — otherwise short pages (e.g. an empty grocery
-         * landing) can't scroll to reveal items past the fold. */
-        position: fixed;
         top: 3rem; left: 0; right: 0;
-        flex-direction: column;
-        gap: 0;
-        background: var(--bg-card);
-        border: 1px solid var(--border);
         border-top: none;
+        border-radius: 0;
         padding: 0.5rem 0.75rem;
-        z-index: 30;
-        flex: none;
         max-height: calc(100vh - 3rem);
-        overflow-y: auto;
-        overscroll-behavior: contain;
+        max-height: calc(100dvh - 3rem);
     }
-    .nav-toggle:checked ~ ul.links { display: flex; }
-    nav.top ul.links li { width: 100%; }
-    nav.top ul.links a {
-        display: block;
-        padding: 0.5rem 0.5rem;
-        border-radius: 4px;
-    }
+    nav.top ul.links a { padding: 0.5rem 0.5rem; }
 
     header.feeds-head h1 { font-size: 1.3rem; }
 

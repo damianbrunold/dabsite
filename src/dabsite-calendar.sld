@@ -1280,7 +1280,6 @@
              (occs (occurrences-with-events cfg from to show-events?))
              (groups (group-by-date occs))
              (body `((header (@ (class "feeds-head"))
-                             (h1 "Calendar")
                              (a (@ (class "admin-link")
                                    (href "/calendar/categories"))
                                 "categories")
@@ -1325,7 +1324,6 @@
                                         "-"
                                         (pad2 (cadr anchor))))
              (body `((header (@ (class "feeds-head"))
-                             (h1 "Calendar")
                              (span (@ (class "cal-month-label")) ,month-name)
                              (a (@ (class "admin-link")
                                    (href "/calendar/categories"))
@@ -1447,7 +1445,6 @@
              (occs (occurrences-with-events cfg from to show-events?))
              (by-day (group-occs-by-day occs))
              (body `((header (@ (class "feeds-head"))
-                             (h1 "Calendar")
                              (a (@ (class "admin-link")
                                    (href "/calendar/categories"))
                                 "categories")

@@ -37,6 +37,26 @@
     });
 })();
 
+// Main menu: the hidden checkbox (#nav-toggle) opens it without JS; here
+// Escape and a click anywhere else close it again, and so does coming
+// back to the page through the history (the browser restores :checked).
+(function () {
+    var toggle = document.getElementById('nav-toggle');
+    if (!toggle) return;
+    var label = document.querySelector('label[for="nav-toggle"]');
+    var links = toggle.parentNode.querySelector('ul.links');
+    function inside(el, t) { return el && el.contains(t); }
+    document.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Escape' && toggle.checked) toggle.checked = false;
+    });
+    document.addEventListener('click', function (ev) {
+        var t = ev.target;
+        if (toggle.checked && t !== toggle && !inside(label, t) && !inside(links, t))
+            toggle.checked = false;
+    });
+    window.addEventListener('pageshow', function () { toggle.checked = false; });
+})();
+
 // Feed entries: intercept the per-entry mark-read POST so the entry vanishes
 // in place. Without JS this still works via a full-page reload.
 (function () {

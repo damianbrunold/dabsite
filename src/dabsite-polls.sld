@@ -576,7 +576,6 @@
                                                "          WHERE po.poll_id = p.id)::text AS n_options "
                                                "FROM polls p ORDER BY created_at DESC")))
              (body `((header (@ (class "feeds-head"))
-                             (h1 "Polls")
                              (a (@ (class "btn") (href "/polls/new"))
                                 "New poll"))
                      ,(cond ((null? polls)

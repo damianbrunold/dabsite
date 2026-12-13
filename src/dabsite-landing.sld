@@ -219,8 +219,7 @@
 
     (define (render-index req auth cfg)
       (let* ((rows (list-pages cfg))
-             (body `((header (@ (class "feeds-head")) (h1 "Pages"))
-                     (form (@ (method "post")
+             (body `((form (@ (method "post")
                               (action "/pages")
                               (class "grocery-new"))
                            (input (@ (type "text")

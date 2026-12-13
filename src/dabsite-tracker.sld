@@ -558,7 +558,6 @@
                                      "."))
                                 (else "")))
              (body `((header (@ (class "feeds-head"))
-                             (h1 "Tracker")
                              (a (@ (class "admin-link") (href ,export-href))
                                 "export CSV"))
                      ,(filters-sxml q topics-selected from-d to-d active)

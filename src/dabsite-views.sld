@@ -45,18 +45,24 @@
     ;; Nav rendering ----------------------------------------------
 
     (define nav-targets
-      ;; (path label active-key)
+      ;; (path label active-key), in menu order
       '(("/" "Home" home)
-        ("/pages" "Pages" pages)
-        ("/feeds" "Feeds" feeds)
+        ("/calendar" "Calendar" calendar)
         ("/notes" "Notes" notes)
-        ("/shortener" "Links" shortener)
-        ("/polls" "Polls" polls)
-        ("/tracker" "Tracker" tracker)
+        ("/events" "Events" events)
         ("/files" "Files" files)
         ("/grocery" "Grocery" grocery)
-        ("/calendar" "Calendar" calendar)
-        ("/events" "Events" events)))
+        ("/feeds" "Feeds" feeds)
+        ("/pages" "Pages" pages)
+        ("/tracker" "Tracker" tracker)
+        ("/shortener" "Links" shortener)
+        ("/polls" "Polls" polls)))
+
+    (define (nav-target active)
+      (let loop ((ts nav-targets))
+        (cond ((null? ts) #f)
+              ((eq? (caddr (car ts)) active) (car ts))
+              (else (loop (cdr ts))))))
 
     (define (nav-link-sxml entry active)
       (let ((href (car entry))
@@ -86,8 +92,9 @@
             "<path d=\"M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z\"/>"
             "</svg>")))
 
-    ;; The mobile nav-toggle is a pure-CSS pattern: a hidden checkbox
-    ;; toggles the sibling list via :checked + general-sibling.
+    ;; The menu toggle is a pure-CSS pattern: a hidden checkbox toggles
+    ;; the sibling list via :checked + general-sibling. site.js closes
+    ;; it on Escape and on clicks outside.
     (define hamburger-sxml
       `((input (@ (type "checkbox") (id "nav-toggle") (class "nav-toggle")))
         (label (@ (for "nav-toggle")
@@ -99,7 +106,17 @@
                      (span)
                      (span)))))
 
-    (define (nav-sxml req auth active)
+    ;; The top row names the current area (its label, linking to the
+    ;; area's start page) next to the menu button, so the area pages
+    ;; need no title of their own. Pages outside the areas (/p/<slug>)
+    ;; show their title instead.
+    (define (area-sxml active title)
+      (let ((t (nav-target active)))
+        (if t
+            `(a (@ (class "area") (href ,(car t))) ,(cadr t))
+            `(span (@ (class "area")) ,title))))
+
+    (define (nav-sxml req auth active title)
       (let ((authed (authed? auth req)))
         `(nav (@ (class "top"))
               ,@(if authed
@@ -109,10 +126,12 @@
                               (span "Damian")
                               " "
                               (span "Brunold")))))
-              ;; Authed nav: hamburger + link list. Unauthed view has
-              ;; no other destinations, so the link list is omitted.
+              ;; Authed nav: menu button, current area, link list (a
+              ;; dropdown). Unauthed view has no other destinations, so
+              ;; the link list is omitted.
               ,@(if authed
                     `(,@hamburger-sxml
+                      ,(area-sxml active title)
                       (ul (@ (class "links"))
                           ,@(map (lambda (e) (nav-link-sxml e active))
                                  nav-targets)))
@@ -173,7 +192,7 @@
                                          (@ (src ,(static-url "site.js"))
                                             (defer #t))))
                                       `(body (@ (class ,body-class))
-                                             ,(nav-sxml req auth active)
+                                             ,(nav-sxml req auth active title)
                                              (main ,body-node))))
                        "\n")))
 
