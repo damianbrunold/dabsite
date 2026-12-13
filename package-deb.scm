@@ -15,7 +15,7 @@
                    (summary .
                     "dabsite personal website (dabscm web application)")
                    (description
-                    "Personal website: pages, feed reader, notepad, URL shortener, polls,"
+                    "Personal website: pages, feed reader, notepad, diary, URL shortener, polls,"
                     "tracker, file hosting, grocery list and calendar. Needs PostgreSQL.")
                    (trees "src" "migrations" "static")
                    (bin-exclude "dev-server.scm" "load-test.scm")

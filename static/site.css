@@ -511,10 +511,107 @@ pre.note-body {
     line-height: 1.55;
 }
 
+/* ----- diary ----- */
+
+header.diary-head form.search input[type=date] {
+    font: inherit;
+    padding: 0.4rem 0.6rem;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--bg-card);
+    color: var(--fg);
+}
+
+/* Quick add: a thought for today, stamped with the time. */
+form.diary-add {
+    display: flex;
+    gap: 0.5rem;
+    align-items: flex-end;
+    margin-bottom: 1.25rem;
+}
+form.diary-add textarea {
+    flex: 1 1 auto;
+    font: inherit;
+    padding: 0.45rem 0.6rem;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--bg-card);
+    color: var(--fg);
+    resize: vertical;
+}
+
+h2.diary-sub { font-size: 1rem; font-weight: 600; margin: 0 0 0.5rem; }
+h2.diary-sub a { font-weight: 400; font-size: 0.9rem; margin-left: 0.5rem; }
+h2.diary-sub .count { font-weight: 400; color: var(--fg-muted);
+                      font-size: 0.9rem; margin-left: 0.6rem; }
+
+ul.diary-list .preview { -webkit-line-clamp: 3; }
+ul.diary-list mark { background: var(--accent); color: var(--accent-fg);
+                     border-radius: 2px; padding: 0 0.1em; }
+
+section.diary-browse { margin: 0 0 1.25rem; font-size: 0.95rem; }
+
+ul.diary-months {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.4rem;
+}
+ul.diary-months li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.6rem;
+}
+ul.diary-months .year { font-weight: 600; min-width: 3rem; }
+ul.diary-months a {
+    text-decoration: none;
+    padding: 0.1rem 0.4rem;
+    border-radius: 4px;
+}
+ul.diary-months a .n {
+    color: var(--fg-muted);
+    font-size: 0.8em;
+    margin-left: 0.2em;
+}
+ul.diary-months a.active { background: var(--accent); color: var(--accent-fg); }
+ul.diary-months a.active .n { color: inherit; }
+ul.diary-months a.export { font-size: 0.85rem; color: var(--fg-muted);
+                           text-decoration: underline; }
+
+p.diary-io { margin-top: 1.5rem; font-size: 0.9rem; color: var(--fg-muted); }
+
+/* Day view: previous / all / next, and prose rather than code. */
+nav.diary-nav {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    gap: 0.5rem;
+    margin-bottom: 0.75rem;
+    font-size: 0.9rem;
+}
+nav.diary-nav a[rel="next"] { justify-self: end; }
+pre.diary-body { font-family: inherit; font-size: 1rem; }
+
+/* Import */
+form.diary-import fieldset {
+    display: grid;
+    gap: 0.35rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.5rem 0.75rem 0.75rem;
+    margin: 0 0 1rem;
+}
+form.diary-import label { color: var(--fg); }
+form.feed-new.diary-import { grid-template-columns: 1fr; max-width: 32rem; }
+ul.diary-problems li { color: var(--danger); }
+ul.diary-notes { color: var(--fg-muted); }
+
 /* ----- small screens ----- */
 
 @media (max-width: 32rem) {
     nav.top { gap: 0.5rem; }
+    form.diary-add { flex-direction: column; align-items: stretch; }
     ul.notes li a {
         grid-template-columns: 1fr;
     }

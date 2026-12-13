@@ -1873,6 +1873,11 @@
 
         try { keymap = localStorage.getItem(STORE) || 'standard'; } catch (e) { /* ignore */ }
         if (['standard', 'emacs', 'vim'].indexOf(keymap) < 0) keymap = 'standard';
+        // A diary entry opened with a fresh time stamp continues at its end.
+        if (ta.hasAttribute('data-caret-end')) {
+            ta.setSelectionRange(ta.value.length, ta.value.length);
+            ta.scrollTop = ta.scrollHeight;
+        }
         if (select) {
             select.value = keymap;
             var label = select.closest('label');

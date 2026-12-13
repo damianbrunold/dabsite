@@ -49,6 +49,7 @@
       '(("/" "Home" home)
         ("/calendar" "Calendar" calendar)
         ("/notes" "Notes" notes)
+        ("/diary" "Diary" diary)
         ("/events" "Events" events)
         ("/files" "Files" files)
         ("/grocery" "Grocery" grocery)

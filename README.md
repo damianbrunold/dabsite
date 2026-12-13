@@ -15,6 +15,10 @@ state. The features it carries are the ones I use day to day:
   fetcher
 * a personal notepad (plain text or, with `!markdown` on the first
   line, markdown)
+* a diary: one plain-text entry per day, quick additions stamped with
+  the time, browsing by month, search, and import/export as text files
+  (`DD.MM.YYYY`, blank line, text; `bin/diary-normalize.scm` makes
+  older files with irregular dates fit that format)
 * an URL shortener (`/s/<code>` → 302)
 * scheduling polls (`/poll/<slug>`, anonymous voting)
 * a "what did I do today" tracker with topics and CSV export
