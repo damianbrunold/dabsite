@@ -49,4 +49,4 @@
 ;; Named with a "default-" prefix so it doesn't collide with the
 ;; (dabsite auth) `site-lang` accessor when config is `load`ed into
 ;; server.scm's module (cell-indirected bindings share across imports).
-(define default-site-lang "en")
+(define default-site-lang "de")

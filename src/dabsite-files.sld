@@ -177,7 +177,7 @@
       (let ((path (blob-path files-dir sha)))
         (if (file-exists? path)
             (make-http-file-response 200 headers path)
-            (render-error 404 "Not found."))))
+            (render-error 404 "Nicht gefunden."))))
 
     (define (refcount-blob cfg sha)
       (let
@@ -212,7 +212,7 @@
                     (string-append
                      "SELECT id::text AS id, name, mime, size::text AS size, "
                      "       sha256, visibility, note, "
-                     "       to_char(created_at, 'YYYY-MM-DD HH24:MI') AS created "
+                     "       to_char(created_at, 'DD.MM.YYYY HH24:MI') AS created "
                      "FROM files WHERE "
                      (string-join where " AND ")
                      " "
@@ -282,41 +282,42 @@
                 (action "/files")
                 (enctype "multipart/form-data")
                 (class "feed-new files-add"))
-             (h2 "Upload")
+             (h2 "Hochladen")
              ,@(if err `((p (@ (class "error")) ,err)) '())
              (label (@ (class "files-pick"))
-                    "File"
+                    "Datei"
                     (input (@ (type "file") (name "file") (required #t))))
-             (label "Name (optional, public files must be unique)"
+             (label "Dateiname (optional, öffentlich nur einmal vergeben)"
                     (input (@ (type "text")
                               (name "name")
-                              (placeholder "defaults to uploaded filename"))))
-             (label "Note (optional)"
+                              (placeholder
+                               "Standard: Name der hochgeladenen Datei"))))
+             (label "Notiz (optional)"
                     (input (@ (type "text")
                               (name "note")
-                              (placeholder "description"))))
+                              (placeholder "Beschreibung"))))
              (label (@ (class "files-public"))
                     (input (@ (type "checkbox") (name "public") (value "1")))
-                    " Make public (served at /f/"
-                    ,(raw "&lt;name&gt;")
+                    " Öffentlich machen (abrufbar unter /f/"
+                    ,(raw "&lt;Dateiname&gt;")
                     ")")
-             (button (@ (type "submit")) "Upload")))
+             (button (@ (type "submit")) "Hochladen")))
 
     (define (filter-form-sxml q vis)
       `(form (@ (method "get") (action "/files") (class "feed-filters"))
              (input (@ (type "search")
                        (name "q")
-                       (placeholder "search name + note")
+                       (placeholder "Name und Notiz suchen")
                        (value ,(or q ""))))
              (select (@ (name "vis"))
-                     (option (@ (value "")) "all")
+                     (option (@ (value "")) "alle")
                      (option (@ (value "public")
                                 (selected ,(equal? vis "public")))
-                             "public")
+                             "öffentlich")
                      (option (@ (value "private")
                                 (selected ,(equal? vis "private")))
-                             "private"))
-             (button (@ (type "submit")) "Apply")))
+                             "privat"))
+             (button (@ (type "submit")) "Anwenden")))
 
     (define (file-row-sxml f)
       (let* ((id (row-field f "id"))
@@ -354,7 +355,7 @@
                        (span (@ (class ,(if public?
                                             "badge open"
                                             "badge closed")))
-                             ,(if public? "public" "private"))
+                             ,(if public? "öffentlich" "privat"))
                        " "
                        (span (@ (class "sz")) ,(format-size (or size 0)))
                        " "
@@ -369,27 +370,27 @@
                                 (class "inline"))
                              (button (@ (class "linkish"))
                                      ,(if public?
-                                          "make private"
-                                          "make public")))
+                                          "privat machen"
+                                          "öffentlich machen")))
                        " "
                        (form (@ (method "post")
                                 (action
                                  ,(string-append "/files/" id "/delete"))
                                 (class "inline")
-                                (data-confirm "Delete this file?"))
+                                (data-confirm "Diese Datei löschen?"))
                              (button (@ (class "linkish danger"))
-                                     "delete")))))))
+                                     "löschen")))))))
 
     (define (files-list-sxml files)
-      (cond ((null? files) `(p (@ (class "empty")) "No files yet."))
+      (cond ((null? files) `(p (@ (class "empty")) "Noch keine Dateien."))
             (else `(ul (@ (class "files-list"))
                        ,@(map file-row-sxml files)))))
 
     (define (mime-tag mime name)
       ;; Short tag shown when there's no preview thumbnail.
-      (cond ((not (string? name)) "FILE")
+      (cond ((not (string? name)) "DATEI")
             (else (let ((dot (string-index-right name #\.)))
-                    (cond ((not dot) "FILE")
+                    (cond ((not dot) "DATEI")
                           (else (string-upcase
                                  (substring name
                                             (+ dot 1)
@@ -401,7 +402,7 @@
                      ,(upload-form-sxml err)
                      ,(files-list-sxml files))))
         (html-response (render-page req auth
-                                    '((title . "Files")
+                                    '((title . "Dateien")
                                       (active . files)
                                       (body-class . "feeds-page"))
                                     (html->string body)))))
@@ -441,7 +442,7 @@
                        (log-error "files"
                                   (string-append "upload " safe-name
                                                  " failed: " msg))
-                       (render-error 400 "Upload failed."))))
+                       (render-error 400 "Hochladen fehlgeschlagen."))))
           (write-blob! files-dir sha data)
           (insert-file! cfg safe-name mime size sha vis note)
           (log-info "files"
@@ -458,7 +459,7 @@
              (chosen (if (string=? name-override "") raw-name name-override))
              (safe (safe-public-name chosen)))
         (if (not safe)
-            (render-error 400 "Invalid filename.")
+            (render-error 400 "Ungültiger Dateiname.")
             (let* ((mime-hdr (part-ref file-part 'content-type))
                    (mime (if (non-empty-string? mime-hdr)
                              mime-hdr
@@ -476,9 +477,9 @@
              ;; anything non-textual.
              (body-bv (or (http-request-body-bytes req) (bytevector))))
         (cond ((not boundary)
-               (render-error 400 "Expected multipart/form-data."))
+               (render-error 400 "multipart/form-data erwartet."))
               ((> (bytevector-length body-bv) max-upload-bytes)
-               (render-error 413 "Upload too large (limit is 25 MB)."))
+               (render-error 413 "Datei zu gross (höchstens 25 MB)."))
               (else (let* ((parts (parse-multipart-bytes body-bv boundary))
                            (file-part (find-part parts "file"))
                            (name-override
@@ -490,7 +491,7 @@
                                      (or (part-text parts "public") "")
                                      "1")))
                       (cond ((not file-part)
-                             (render-error 400 "No file uploaded."))
+                             (render-error 400 "Keine Datei hochgeladen."))
                             (else (do-upload-parsed cfg files-dir file-part
                                                     name-override note
                                                     public?))))))))
@@ -524,7 +525,8 @@
                       (lambda (req params)
                         (let* ((id (string->number (params-ref params "id")))
                                (f (and id (find-file-by-id cfg id))))
-                          (cond ((not f) (render-error 404 "File not found."))
+                          (cond ((not f)
+                                 (render-error 404 "Datei nicht gefunden."))
                                 (else (let*
                                           ((mime (row-field f "mime"))
                                            (name (row-field f "name")))
@@ -579,9 +581,9 @@
           ;; against traversal / unexpected characters.
           (let* ((name (params-ref params "name"))
                  (safe (and name (safe-public-name name))))
-            (cond ((not safe) (render-error 404 "Not found."))
+            (cond ((not safe) (render-error 404 "Nicht gefunden."))
                   (else (let ((f (find-file-by-public-name cfg safe)))
-                          (cond ((not f) (render-error 404 "Not found."))
+                          (cond ((not f) (render-error 404 "Nicht gefunden."))
                                 (else (let*
                                           ((mime (row-field f "mime"))
                                            (name (row-field f "name")))

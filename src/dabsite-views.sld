@@ -33,8 +33,9 @@
     ;; Hidden until site.js, which implements the bindings, un-hides it.
     (define (keymap-select-sxml)
       '(label (@ (class "keymap") (hidden #t))
-              (span (@ (class "keymap-label")) "Keys")
-              (select (@ (data-keymap-select #t) (aria-label "Key bindings"))
+              (span (@ (class "keymap-label")) "Tasten")
+              (select (@ (data-keymap-select #t)
+                         (aria-label "Tastenbelegung"))
                       (option (@ (value "standard")) "Standard")
                       (option (@ (value "emacs")) "Emacs")
                       (option (@ (value "vim")) "Vim"))))
@@ -46,18 +47,18 @@
 
     (define nav-targets
       ;; (path label active-key), in menu order
-      '(("/" "Home" home)
-        ("/calendar" "Calendar" calendar)
-        ("/notes" "Notes" notes)
-        ("/diary" "Diary" diary)
-        ("/events" "Events" events)
-        ("/files" "Files" files)
-        ("/grocery" "Grocery" grocery)
+      '(("/" "Start" home)
+        ("/calendar" "Kalender" calendar)
+        ("/notes" "Notizen" notes)
+        ("/diary" "Tagebuch" diary)
+        ("/events" "Ereignisse" events)
+        ("/files" "Dateien" files)
+        ("/grocery" "Einkauf" grocery)
         ("/feeds" "Feeds" feeds)
-        ("/pages" "Pages" pages)
-        ("/tracker" "Tracker" tracker)
+        ("/pages" "Seiten" pages)
+        ("/tracker" "Zeiterfassung" tracker)
         ("/shortener" "Links" shortener)
-        ("/polls" "Polls" polls)))
+        ("/polls" "Umfragen" polls)))
 
     (define (nav-target active)
       (let loop ((ts nav-targets))
@@ -100,8 +101,8 @@
       `((input (@ (type "checkbox") (id "nav-toggle") (class "nav-toggle")))
         (label (@ (for "nav-toggle")
                   (class "nav-hamburger")
-                  (aria-label "Menu")
-                  (title "Menu"))
+                  (aria-label "Menü")
+                  (title "Menü"))
                (span (@ (class "hamburger") (aria-hidden "true"))
                      (span)
                      (span)
@@ -143,8 +144,8 @@
               (button (@ (id "theme-toggle")
                          (type "button")
                          (class "theme-toggle")
-                         (aria-label "Toggle dark mode")
-                         (title "Toggle dark mode"))
+                         (aria-label "Hell/Dunkel umschalten")
+                         (title "Hell/Dunkel umschalten"))
                       ,theme-sun-svg
                       ,theme-moon-svg)
               (div (@ (class "auth"))
@@ -152,8 +153,8 @@
                                     (@ (method "post") (action "/logout"))
                                     (button
                                      (@ (type "submit") (class "linkish"))
-                                     "Log out")))
-                          (else `(a (@ (href "/login")) "Log in")))))))
+                                     "Abmelden")))
+                          (else `(a (@ (href "/login")) "Anmelden")))))))
 
     ;; Page shell -------------------------------------------------
 
@@ -206,9 +207,10 @@
       (make-http-response status
                           '(("Content-Type" . "text/html; charset=utf-8"))
                           (html->string
-                           (html5 `(head
+                           (html5 `(@ (lang ,(site-lang)))
+                                  `(head
                                     (meta (@ (charset "utf-8")))
-                                    (title "Error")
+                                    (title "Fehler")
                                     (link
                                      (@ (rel "stylesheet")
                                         (href ,(static-url "site.css")))))

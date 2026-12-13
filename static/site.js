@@ -107,7 +107,7 @@
         var close = document.createElement('button');
         close.type = 'button';
         close.className = 'tip-close';
-        close.textContent = 'close';
+        close.textContent = 'schliessen';
         var body = document.createElement('div');
         body.textContent = text;
         sheet.appendChild(close);
@@ -331,7 +331,7 @@
             var key = name.toLowerCase();
             if (rejectedTopics[key]) return 0;
             var ok = window.confirm(
-                "Add new topic '" + name + "'?");
+                "Neues Thema «" + name + "» hinzufügen?");
             if (!ok) { rejectedTopics[key] = true; return 0; }
             addTopicButton(name);
         }
@@ -927,7 +927,7 @@
             if (!view) { save(); return; }
             if (!form.reportValidity()) return;
             var text = snapshot();
-            message('Saving…');
+            message('Speichern…');
             fetch(action, {
                 method: 'POST',
                 credentials: 'same-origin',
@@ -937,12 +937,12 @@
                 // on /login instead, which must not count as saved.
                 if (r.ok && new URL(r.url, location.href).pathname === view) {
                     initial = text;
-                    message('Saved ' + new Date().toLocaleTimeString());
+                    message('Gespeichert ' + new Date().toLocaleTimeString('de-CH'));
                 } else {
-                    message('Save failed (HTTP ' + r.status + '), use the Save button');
+                    message('Speichern fehlgeschlagen (HTTP ' + r.status + '), bitte mit der Schaltfläche speichern');
                 }
             }).catch(function () {
-                message('Save failed, use the Save button');
+                message('Speichern fehlgeschlagen, bitte mit der Schaltfläche speichern');
             });
         }
 
@@ -1186,7 +1186,7 @@
                 if (q > p) { edit(p, q, f(s.slice(p, q))); setCaret(q); }
             };
         }
-        function setMark(s, p) { E.mark = p; setCaret(p); message('Mark set'); }
+        function setMark(s, p) { E.mark = p; setCaret(p); message('Markierung gesetzt'); }
         function undo() { E.mark = null; hist('undo'); }
         function isearch(dir) {
             var origin = point(), m = -1, failing = false;
@@ -1194,8 +1194,8 @@
             setCaret(origin);
             function show() {
                 if (m >= 0 && o.text) { ta.setSelectionRange(m, m + o.text.length); reveal(m); }
-                o.prompt = (failing ? 'Failing ' : '') +
-                    (dir < 0 ? 'I-search backward: ' : 'I-search: ');
+                o.prompt = (failing ? 'Nicht gefunden: ' : '') +
+                    (dir < 0 ? 'Suche rückwärts: ' : 'Suche: ');
             }
             function look(from) {
                 var i = findText(ta.value, o.text, from, dir);
@@ -1262,21 +1262,21 @@
                 return killRange(p, le === p ? Math.min(s.length, p + 1) : le, false);
             },
             'C-w': function (s, p) {
-                if (E.mark === null) { message('The mark is not set now, so there is no region'); return; }
+                if (E.mark === null) { message('Keine Markierung gesetzt, also kein Bereich'); return; }
                 return killRange(Math.min(p, E.mark), Math.max(p, E.mark), false);
             },
             'M-w': function (s, p) {
-                if (E.mark === null) { message('The mark is not set now, so there is no region'); return; }
+                if (E.mark === null) { message('Keine Markierung gesetzt, also kein Bereich'); return; }
                 E.kill = s.slice(Math.min(p, E.mark), Math.max(p, E.mark));
                 clip(E.kill);
                 E.mark = null;
                 setCaret(p);
-                message('Copied');
+                message('Kopiert');
             },
             'C-y': function (s, p) { E.mark = null; if (E.kill) edit(p, p, E.kill); },
             'C-SPC': setMark,
             'C-@': setMark,
-            'C-g': function (s, p) { E.mark = null; setCaret(p); message('Quit'); },
+            'C-g': function (s, p) { E.mark = null; setCaret(p); message('Abbruch'); },
             'C-/': undo,
             'C-_': undo,
             'C-o': function (s, p) { E.mark = null; edit(p, p, '\n'); setCaret(p); },
@@ -1303,7 +1303,7 @@
             'C-c': function () { quit(false); },
             'h': function (s) { E.mark = s.length; moveTo(0); },
             'C-x': function (s, p) {
-                if (E.mark === null) { message('No mark set in this buffer'); return; }
+                if (E.mark === null) { message('Keine Markierung gesetzt'); return; }
                 var m = E.mark; E.mark = p; moveTo(m);
             }
         };
@@ -1314,7 +1314,7 @@
                 refreshMode();
                 ev.preventDefault();
                 f = emacsCx[name];
-                if (f) f(s, p); else message('C-x ' + name + ' is undefined');
+                if (f) f(s, p); else message('C-x ' + name + ' ist nicht belegt');
                 E.goal = null;
                 E.lastKill = false;
                 return;
@@ -1345,8 +1345,8 @@
         }
         function vimRefresh() {
             ta.classList.toggle('vim-normal', keymap === 'vim' && V.mode !== 'insert');
-            var label = { normal: '-- NORMAL --', insert: '-- INSERT --',
-                          visual: '-- VISUAL --', vline: '-- VISUAL LINE --' }[V.mode];
+            var label = { normal: '-- NORMAL --', insert: '-- EINFÜGEN --',
+                          visual: '-- VISUELL --', vline: '-- VISUELL ZEILE --' }[V.mode];
             var pend = V.opCount + (V.op || '') + V.count + (V.pending || '');
             setMode(label + (pend ? '   ' + pend : ''));
         }
@@ -1524,11 +1524,11 @@
                 if (k === ',') d = { f: 'F', F: 'f', t: 'T', T: 't' }[d];
                 return findMotion(d, V.lastFind.ch, s, p, n, true);
             case 'n': case 'N':
-                if (!V.lastSearch) { message('E35: No previous regular expression'); return null; }
+                if (!V.lastSearch) { message('E35: Kein vorheriger regulärer Ausdruck'); return null; }
                 d = V.lastSearch.dir * (k === 'n' ? 1 : -1);
                 for (i = 0; i < n; i++) {
                     var j = findText(s, V.lastSearch.t, d > 0 ? q + 1 : q - 1, d);
-                    if (j < 0) { message('E486: Pattern not found: ' + V.lastSearch.t); return null; }
+                    if (j < 0) { message('E486: Muster nicht gefunden: ' + V.lastSearch.t); return null; }
                     q = j;
                 }
                 return { pos: q };
@@ -1619,12 +1619,12 @@
                     if (t === 'w' || t === 'w!') saveInPlace();
                     else if (/^(wq|x)!?$/.test(t)) save();
                     else if (t === 'q') {
-                        if (dirty()) message('E37: No write since last change (add ! to override)');
+                        if (dirty()) message('E37: Seit der letzten Änderung nicht gespeichert (! zum Erzwingen)');
                         else quit(false);
                     } else if (t === 'q!') quit(true);
                     else if (/^\d+$/.test(t)) setCaret(clampN(s, firstNonBlank(s, lineAt(s, parseInt(t, 10) || 1))));
                     else if (t === '$') setCaret(clampN(s, firstNonBlank(s, lineStart(s, s.length))));
-                    else if (t) message('E492: Not an editor command: ' + t);
+                    else if (t) message('E492: Kein Editor-Befehl: ' + t);
                     reveal(ta.selectionStart);
                 }
             });
@@ -1643,7 +1643,7 @@
                     if (!t) { setCaret(origin); return; }
                     V.lastSearch = { t: t, dir: dir };
                     var i = at(t);
-                    if (i < 0) { message('E486: Pattern not found: ' + t); i = origin; }
+                    if (i < 0) { message('E486: Muster nicht gefunden: ' + t); i = origin; }
                     setCaret(i);
                     reveal(i);
                 },

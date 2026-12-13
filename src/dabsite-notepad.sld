@@ -103,8 +103,8 @@
                      (pg-result->alist-list
                       (pg-query c
                                 (string-append "SELECT id, name, body, "
-                                               "to_char(created_at, 'YYYY-MM-DD HH24:MI') AS created, "
-                                               "to_char(updated_at, 'YYYY-MM-DD HH24:MI') AS updated "
+                                               "to_char(created_at, 'DD.MM.YYYY HH24:MI') AS created, "
+                                               "to_char(updated_at, 'DD.MM.YYYY HH24:MI') AS updated "
                                                "FROM notes WHERE name = $1 LIMIT 1")
                                 name))))))
         (and (pair? rows) (car rows))))
@@ -129,7 +129,7 @@
       ;; its name or body. ILIKE keeps this to plain, portable SQL.
       (let* ((base (string-append "SELECT id, name, "
                                   "  substring(body, 1, 160) AS preview, "
-                                  "  to_char(updated_at, 'YYYY-MM-DD HH24:MI') AS updated "
+                                  "  to_char(updated_at, 'DD.MM.YYYY HH24:MI') AS updated "
                                   "FROM notes "))
              (terms (if (and q (non-empty-trimmed? q))
                         (string-tokenize
@@ -201,22 +201,22 @@
                                    (input
                                     (@ (type "search")
                                        (name "q")
-                                       (placeholder "search")
+                                       (placeholder "suchen")
                                        (value ,(or q ""))))
-                                   (button (@ (type "submit")) "Search")
+                                   (button (@ (type "submit")) "Suchen")
                                    (a (@ (class "btn") (href "/notes/new"))
-                                      "New note")))
+                                      "Neue Notiz")))
                      ,(cond ((null? notes)
-                             `(p (@ (class "empty")) "No notes yet."))
+                             `(p (@ (class "empty")) "Noch keine Notizen."))
                             (else `(ul (@ (class "notes"))
                                        ,@(map note-list-row-sxml notes)))))))
         (html-response (render-page req auth
-                                    '((title . "Notes") (active . notes))
+                                    '((title . "Notizen") (active . notes))
                                     (html->string body)))))
 
     (define (render-view req auth cfg name)
       (let ((note (note-by-name cfg name)))
-        (cond ((not note) (render-error 404 "Note not found."))
+        (cond ((not note) (render-error 404 "Notiz nicht gefunden."))
               (else (let* ((body-text (note-field note "body"))
                            (body-node (cond
                                        ((markdown-note? body-text)
@@ -234,7 +234,7 @@
                                          (@ (class "note-head"))
                                          (h1 ,(note-field note "name"))
                                          (div (@ (class "meta"))
-                                              "updated "
+                                              "geändert "
                                               ,(note-field note "updated"))
                                          (div
                                           (@ (class "actions"))
@@ -244,7 +244,7 @@
                                             (href
                                              ,(string-append "/notes/" name
                                                              "/edit")))
-                                           "Edit")
+                                           "Bearbeiten")
                                           (form
                                            (@
                                             (method "post")
@@ -253,18 +253,18 @@
                                                              "/delete"))
                                             (class "inline")
                                             (data-confirm
-                                             "Delete this note?"))
+                                             "Diese Notiz löschen?"))
                                            (button
                                             (@ (type "submit")
                                                (class "danger"))
-                                            "Delete"))))
+                                            "löschen"))))
                                         ,body-node)))
                       (html-response (render-page
                                       req
                                       auth
                                       (list
                                        (cons 'title
-                                             (string-append "Note " name))
+                                             (string-append "Notiz " name))
                                        (cons 'active 'notes))
                                       (html->string page-body))))))))
 
@@ -286,7 +286,7 @@
                                    (data-editor-saved
                                     ,(and (not new?) cancel-href)))
                                 (div (@ (class "editor-bar"))
-                                     (h1 ,(if new? "New note" name))
+                                     (h1 ,(if new? "Neue Notiz" name))
                                      ,@(if
                                         new?
                                         `((input
@@ -294,9 +294,9 @@
                                             (type "text")
                                             (name "name")
                                             (value "")
-                                            (aria-label "Name (optional)")
+                                            (aria-label "Name (freiwillig)")
                                             (placeholder
-                                             "name (auto: word-word-word)")
+                                             "Name (sonst automatisch: wort-wort-wort)")
                                             (maxlength "64"))))
                                         '())
                                      ,@(if err
@@ -304,14 +304,14 @@
                                            '())
                                      (span (@ (class "spacer")))
                                      ,(keymap-select-sxml)
-                                     (button (@ (type "submit")) "Save")
+                                     (button (@ (type "submit")) "Speichern")
                                      (a
                                       (@ (href ,cancel-href)
                                          (data-editor-cancel #t))
-                                      "Cancel"))
+                                      "Abbrechen"))
                                 (textarea
                                  (@ (name "body")
-                                    (aria-label "Body")
+                                    (aria-label "Text")
                                     (spellcheck "false")
                                     (data-editor #t)
                                     (autofocus #t))
@@ -320,17 +320,19 @@
                                      (span
                                       (@ (class "mode")
                                          (data-editor-mode #t)))
-                                     (span (@ (class "hint"))
-                                           "Start the first line with "
-                                           (code "!markdown")
-                                           " to render as Markdown."))))))
+                                     (span
+                                      (@ (class "hint"))
+                                      "Erste Zeile "
+                                      (code "!markdown")
+                                      " zeigt den Text als Markdown an."))))))
         (html-response (render-page req auth
                                     (list
                                      (cons
                                       'title
-                                      (if new?
-                                          "New note"
-                                          (string-append "Edit " name)))
+                                      (if
+                                       new?
+                                       "Neue Notiz"
+                                       (string-append "Bearbeiten: " name)))
                                      (cons 'active 'notes)
                                      (cons 'body-class "editor full-editor"))
                                     (html->string page-body)))))
@@ -342,11 +344,11 @@
              (name (if (string=? raw "") (allocate-name cfg) raw)))
         (cond ((not (valid-name? name))
                (render-edit-form req auth "" body
-                                 "Name must be 1-64 chars: lowercase letters, digits, - or _."))
+                                 "Der Name darf 1-64 Zeichen lang sein: Kleinbuchstaben, Ziffern, - und _."))
               ((note-exists? cfg name)
                (render-edit-form req auth "" body
-                                 (string-append "A note named '" name
-                                                "' already exists.")))
+                                 (string-append "Eine Notiz namens «" name
+                                                "» gibt es schon.")))
               (else (create-note! cfg name body)
                     (make-http-response
                      302
@@ -358,7 +360,7 @@
              (form (http-request-form req))
              (body (form-ref form "body" "")))
         (cond ((not (note-exists? cfg name))
-               (render-error 404 "Note not found."))
+               (render-error 404 "Notiz nicht gefunden."))
               (else (update-note! cfg name body)
                     (make-http-response
                      302
@@ -412,7 +414,7 @@
                         (let* ((name (params-ref params "name"))
                                (note (note-by-name cfg name)))
                           (cond ((not note)
-                                 (render-error 404 "Note not found."))
+                                 (render-error 404 "Notiz nicht gefunden."))
                                 (else (render-edit-form
                                        req
                                        auth

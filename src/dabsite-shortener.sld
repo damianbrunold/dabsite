@@ -116,7 +116,7 @@
                                   c
                                   (string-append "SELECT code, target, note, "
                                                  "       hits::text AS hits, "
-                                                 "       to_char(created_at, 'YYYY-MM-DD HH24:MI') AS created "
+                                                 "       to_char(created_at, 'DD.MM.YYYY HH24:MI') AS created "
                                                  "FROM short_urls ORDER BY created_at DESC"))))))
 
     ;; ----- views -----
@@ -144,8 +144,8 @@
                           (action ,(string-append "/shortener/" code
                                                   "/delete"))
                           (class "inline")
-                          (data-confirm "Delete this short link?"))
-                       (button (@ (class "linkish danger")) "delete"))))))
+                          (data-confirm "Diesen Kurzlink löschen?"))
+                       (button (@ (class "linkish danger")) "löschen"))))))
 
     (define (render-admin req auth cfg . opt)
       (let* ((entries (list-codes cfg))
@@ -154,36 +154,37 @@
                      (form (@ (method "post")
                               (action "/shortener")
                               (class "feed-new"))
-                           (h2 "New short link")
-                           (label "Target URL "
+                           (h2 "Neuer Kurzlink")
+                           (label "Ziel-URL "
                                   (input
                                    (@ (type "url")
                                       (name "target")
                                       (required #t)
                                       (placeholder "https://example.com/"))))
-                           (label "Code (optional) "
+                           (label "Code (freiwillig) "
                                   (input
                                    (@ (type "text")
                                       (name "code")
                                       (pattern "[A-Za-z0-9_-]{1,32}")
-                                      (placeholder "auto: 6 random chars"))))
-                           (label "Note "
+                                      (placeholder
+                                       "sonst automatisch: 6 Zeichen"))))
+                           (label "Notiz "
                                   (input
                                    (@ (type "text")
                                       (name "note")
-                                      (placeholder "what's this for?"))))
-                           (button (@ (type "submit")) "Add"))
+                                      (placeholder "wofür?"))))
+                           (button (@ (type "submit")) "Hinzufügen"))
                      (table (@ (class "feed-table mobile-cards links-list"))
-                            (thead (tr (th "code")
-                                       (th "short url")
-                                       (th "target")
-                                       (th "note")
-                                       (th "hits")
-                                       (th "created")
+                            (thead (tr (th "Code")
+                                       (th "Kurz-URL")
+                                       (th "Ziel")
+                                       (th "Notiz")
+                                       (th "Aufrufe")
+                                       (th "erstellt")
                                        (th)))
                             (tbody ,@(map short-row-sxml entries))))))
         (html-response (render-page req auth
-                                    '((title . "URL shortener")
+                                    '((title . "Kurzlinks")
                                       (active . shortener)
                                       (body-class . "feeds-page"))
                                     (html->string body)))))
@@ -199,7 +200,7 @@
                               (valid-code? code)
                               (lookup-code cfg code))))
             (if (not target)
-                (http-not-found)
+                (render-error 404 "Diesen Kurzlink gibt es nicht.")
                 (begin
                   (bump-hits! cfg code)
                   (make-http-response 302
@@ -223,13 +224,14 @@
                                       (form-ref form "note" "")))
                                (user-code? (not (string=? raw ""))))
                           (cond ((string=? target "")
-                                 (render-error 400 "Target URL is required."))
+                                 (render-error 400
+                                               "Eine Ziel-URL ist nötig."))
                                 ((not (valid-target? target))
                                  (render-error 400
-                                               "Target must be an http(s) URL."))
+                                               "Das Ziel muss eine http(s)-URL sein."))
                                 ((and user-code? (not (valid-code? raw)))
                                  (render-error 400
-                                               "Code must match [A-Za-z0-9_-]{1,32}."))
+                                               "Der Code darf nur A-Z, a-z, 0-9, - und _ enthalten (1-32 Zeichen)."))
                                 (else (let
                                           ((code
                                             (if user-code?
@@ -242,8 +244,8 @@
                                            req
                                            auth
                                            cfg
-                                           (string-append "Code '" code
-                                                          "' is already taken.")))
+                                           (string-append "Der Code «" code
+                                                          "» ist schon vergeben.")))
                                          (else
                                           (insert! cfg code target note)
                                           (make-http-response

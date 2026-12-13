@@ -115,7 +115,7 @@
     (define (recent-events cfg limit)
       (alist-rows cfg
                   (string-append "SELECT id::text AS id, kind, "
-                                 "       to_char(recorded_at, 'YYYY-MM-DD HH24:MI') AS recorded, "
+                                 "       to_char(recorded_at, 'DD.MM.YYYY HH24:MI') AS recorded, "
                                  "       COALESCE(v1::text,'') AS v1, "
                                  "       COALESCE(v2::text,'') AS v2, "
                                  "       COALESCE(v3::text,'') AS v3, "
@@ -149,6 +149,7 @@
                     (string-append "SELECT id::text AS id, "
                                    "       to_char(recorded_at, 'YYYY-MM-DD HH24:MI') AS recorded, "
                                    "       to_char(recorded_at, 'YYYY-MM-DD') AS day, "
+                                   "       to_char(recorded_at, 'DD.MM.YYYY') AS day_disp, "
                                    "       COALESCE(v1::text,'') AS v1, "
                                    "       COALESCE(v2::text,'') AS v2, "
                                    "       COALESCE(v3::text,'') AS v3 "
@@ -240,7 +241,7 @@
              (input (@ (type "hidden") (name "kind") (value "blutdruck")))
              (h3 (@ (class "ev-form-title")) "Blutdruck")
              (div (@ (class "ev-bp-row"))
-                  (label "Sys"
+                  (label "Systolisch"
                          (input (@ (type "number")
                                    (name "v1")
                                    (required #t)
@@ -248,7 +249,7 @@
                                    (min "50")
                                    (max "260")
                                    (placeholder "120"))))
-                  (label "Dia"
+                  (label "Diastolisch"
                          (input (@ (type "number")
                                    (name "v2")
                                    (required #t)
@@ -263,7 +264,7 @@
                                    (min "30")
                                    (max "220")
                                    (placeholder "70")))))
-             (button (@ (type "submit") (class "ev-record")) "Aufzeichnen")))
+             (button (@ (type "submit") (class "ev-record")) "Erfassen")))
 
     (define (weight-form)
       `(form (@ (method "post")
@@ -281,7 +282,7 @@
                                    (min "20")
                                    (max "300")
                                    (placeholder "75.0")))))
-             (button (@ (type "submit") (class "ev-record")) "Aufzeichnen")))
+             (button (@ (type "submit") (class "ev-record")) "Erfassen")))
 
     ;; We avoid wiring the "when" picker across the per-button forms
     ;; (would need JS to copy the value); instead we render one extra
@@ -298,15 +299,15 @@
              (label "Wann "
                     (input (@ (type "datetime-local") (name "recorded"))))
              (div (@ (class "ev-bf-vals"))
-                  (label "v1 "
+                  (label "Wert 1 "
                          (input (@ (type "text")
                                    (name "v1")
-                                   (placeholder "Sys / kg"))))
-                  (label "v2 "
+                                   (placeholder "systolisch / kg"))))
+                  (label "Wert 2 "
                          (input (@ (type "text")
                                    (name "v2")
-                                   (placeholder "Dia"))))
-                  (label "v3 "
+                                   (placeholder "diastolisch"))))
+                  (label "Wert 3 "
                          (input (@ (type "text")
                                    (name "v3")
                                    (placeholder "Puls")))))
@@ -351,14 +352,13 @@
                  (form (@ (method "post")
                           (action ,(string-append "/events/" id "/delete"))
                           (class "inline")
-                          (data-confirm "Eintrag löschen?"))
-                       (button (@ (class "linkish danger")) "del"))))))
+                          (data-confirm "Diesen Eintrag löschen?"))
+                       (button (@ (class "linkish danger")) "löschen"))))))
 
     (define (recent-list-sxml events)
-      (cond ((null? events)
-             `(p (@ (class "empty")) "Noch nichts aufgezeichnet."))
+      (cond ((null? events) `(p (@ (class "empty")) "Noch nichts erfasst."))
             (else `(table (@ (class "ev-recent mobile-cards"))
-                          (thead (tr (th "wann") (th "art") (th "wert") (th)))
+                          (thead (tr (th "wann") (th "Art") (th "Wert") (th)))
                           (tbody ,@(map event-row-sxml events))))))
 
     (define (render-main req auth cfg)
@@ -368,11 +368,11 @@
              (body `((header (@ (class "feeds-head"))
                              (a (@ (class "admin-link")
                                    (href "/events/report?kind=blutdruck"))
-                                "Blutdruck-Report")
+                                "Blutdruck-Bericht")
                              " "
                              (a (@ (class "admin-link")
                                    (href "/events/report?kind=gewicht"))
-                                "Gewichts-Report"))
+                                "Gewichts-Bericht"))
                      (section (@ (class "ev-quickbar"))
                               ,@(map indicator-button indicators))
                      (section (@ (class "ev-value-forms"))
@@ -383,7 +383,7 @@
                      (section (@ (class "ev-recent-wrap"))
                               (h2 "Zuletzt")
                               ,(recent-list-sxml events)))))
-        (page req auth "Events" body)))
+        (page req auth "Ereignisse" body)))
 
     ;; ---- report ----
 
@@ -533,6 +533,12 @@
                       (and n (real? n) (inexact n))))))
            daily))
 
+    (define (report-title kind)
+      ;; "Blutdruck-Bericht", "Gewichts-Bericht".
+      (if (string=? kind "gewicht")
+          "Gewichts-Bericht"
+          (string-append (event-kind-label kind) "-Bericht")))
+
     (define (render-report req auth cfg kind from-d to-d view avg-window)
       (let* ((from* (if (non-empty-string? from-d)
                         from-d
@@ -540,13 +546,12 @@
              (to* (if (non-empty-string? to-d) to-d (default-to-date cfg)))
              (rows (report-rows cfg kind from* to*))
              (daily (one-per-day rows kind))
-             (label (event-kind-label kind))
              (mode (event-kind-mode kind))
              (avg-w (max 0 (or avg-window 0)))
              (body `((header (@ (class "feeds-head"))
-                             (h1 ,(string-append label " Report"))
+                             (h1 ,(report-title kind))
                              (a (@ (class "admin-link") (href "/events"))
-                                ,(raw "← Events")))
+                                ,(raw "← Ereignisse")))
                      (form (@ (method "get")
                               (action "/events/report")
                               (class "feed-filters"))
@@ -592,30 +597,30 @@
                             ((string=? view "graph")
                              (report-graph-sxml daily mode kind avg-w))
                             (else (report-table-sxml daily mode rows))))))
-        (page req auth (string-append label " Report") body)))
+        (page req auth (report-title kind) body)))
 
     (define (report-graph-sxml daily mode kind avg-w)
       (let* ((n (length daily))
              (col (event-kind-colour kind))
-             (xlabs (map car daily))
+             (xlabs (map (lambda (p) (row-field (cdr p) "day_disp")) daily))
              (series (case mode
                        ((bp)
                         (let ((sys (extract-numbers daily "v1"))
                               (dia (extract-numbers daily "v2"))
                               (pul (extract-numbers daily "v3")))
                           (let
-                              ((base (list (list "Sys" "#c62828" sys)
-                                           (list "Dia" "#1565c0" dia)
+                              ((base (list (list "Systolisch" "#c62828" sys)
+                                           (list "Diastolisch" "#1565c0" dia)
                                            (list "Puls" "#6a1b9a" pul))))
                             (cond ((> avg-w 1)
                                    (append
                                     base
                                     (list
-                                     (list "Sys-Ø" "#c6282880"
+                                     (list "Ø systolisch" "#c6282880"
                                            (running-average sys avg-w))
-                                     (list "Dia-Ø" "#1565c080"
+                                     (list "Ø diastolisch" "#1565c080"
                                            (running-average dia avg-w))
-                                     (list "Puls-Ø" "#6a1b9a80"
+                                     (list "Ø Puls" "#6a1b9a80"
                                            (running-average pul avg-w)))))
                                   (else base)))))
                        ((weight)
@@ -655,10 +660,13 @@
       (case mode
         ((bp)
          `(table (@ (class "ev-report mobile-cards"))
-                 (thead (tr (th "Tag") (th "Sys") (th "Dia") (th "Puls")))
+                 (thead (tr (th "Tag")
+                            (th "Systolisch")
+                            (th "Diastolisch")
+                            (th "Puls")))
                  (tbody ,@(map (lambda (p)
                                  (let ((r (cdr p)))
-                                   `(tr (td ,(car p))
+                                   `(tr (td ,(row-field r "day_disp"))
                                         (td ,(row-field r "v1"))
                                         (td ,(row-field r "v2"))
                                         (td ,(row-field r "v3")))))
@@ -668,7 +676,7 @@
                  (thead (tr (th "Tag") (th "kg")))
                  (tbody ,@(map (lambda (p)
                                  (let ((r (cdr p)))
-                                   `(tr (td ,(car p))
+                                   `(tr (td ,(row-field r "day_disp"))
                                         (td ,(row-field r "v1")))))
                                daily))))
         (else `(p "Kein Tabellenformat für diese Art."))))
@@ -723,11 +731,11 @@
                                              (cond
                                               ((or (not sys) (not dia))
                                                (render-error 400
-                                                             "Blutdruck: Sys/Dia erforderlich (Plausibilität geprüft)."))
+                                                             "Blutdruck: systolischer und diastolischer Wert erforderlich (Plausibilität geprüft)."))
                                               ((and (non-empty-string? v3-raw)
                                                     (not pul))
                                                (render-error 400
-                                                             "Puls ausserhalb erwartetem Bereich."))
+                                                             "Puls ausserhalb des erwarteten Bereichs."))
                                               (else
                                                (insert-event! cfg kind when-s
                                                               sys
@@ -773,7 +781,7 @@
                                 ((not (memv (event-kind-mode kind)
                                             '(bp weight)))
                                  (render-error 400
-                                               "Für diese Art gibt es keinen Report."))
+                                               "Für diese Art gibt es keinen Bericht."))
                                 (else (render-report
                                        req
                                        auth

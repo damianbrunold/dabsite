@@ -158,9 +158,9 @@
                            "         OR (closes_at IS NOT NULL AND closes_at < now()) "
                            "         THEN 'yes' ELSE 'no' END AS closed, "
                            "       CASE WHEN closed THEN 'yes' ELSE 'no' END AS closed_manual, "
-                           "       COALESCE(to_char(closes_at, 'YYYY-MM-DD HH24:MI'), '') "
+                           "       COALESCE(to_char(closes_at, 'DD.MM.YYYY HH24:MI'), '') "
                            "         AS closes_at_str, "
-                           "       to_char(created_at, 'YYYY-MM-DD HH24:MI') AS created "
+                           "       to_char(created_at, 'DD.MM.YYYY HH24:MI') AS created "
                            "FROM polls WHERE slug = $1 LIMIT 1")
                           (list slug))))
         (and (pair? r) (car r))))
@@ -175,7 +175,7 @@
     (define (poll-responses cfg poll-id)
       (alist-rows cfg
                   (string-append "SELECT id::text AS id, name, owner_cookie, "
-                                 "       to_char(updated_at, 'YYYY-MM-DD HH24:MI') AS updated "
+                                 "       to_char(updated_at, 'DD.MM.YYYY HH24:MI') AS updated "
                                  "FROM poll_responses WHERE poll_id = $1 "
                                  "ORDER BY created_at")
                   (list poll-id)))
@@ -360,6 +360,12 @@
             ((string=? v "no") "✗")
             (else "")))
 
+    (define (choice-label v)
+      (cond ((string=? v "yes") "ja")
+            ((string=? v "maybe") "vielleicht")
+            ((string=? v "no") "nein")
+            (else v)))
+
     (define (poll-header-sxml poll)
       (let ((closes (row-field poll "closes_at_str"))
             (eff-closed? (string=? (row-field poll "closed") "yes"))
@@ -368,15 +374,15 @@
                  (h1 ,(row-field poll "title"))
                  ,(cond (eff-closed? `(p
                                        (@ (class "poll-status closed"))
-                                       "Closed"
+                                       "Beendet"
                                        ,@(cond
                                           ((not (string=? closes ""))
                                            `(,(string-append
-                                               " — was open until " closes)))
+                                               " — war offen bis " closes)))
                                           (else '()))))
                         ((not (string=? closes ""))
                          `(p (@ (class "poll-status open"))
-                             "Open until "
+                             "Offen bis "
                              ,closes))
                         (else ""))
                  ,(cond ((not (string=? desc ""))
@@ -411,7 +417,7 @@
                                           ,(number->string
                                             (+ 1 (length options))))
                                          (class "empty"))
-                                        "No responses yet.")))
+                                        "Noch keine Antworten.")))
                                  (else `(,@(map
                                             (lambda (r)
                                               (poll-matrix-row-sxml cookie
@@ -419,7 +425,7 @@
                                                                     cmap r))
                                             responses))))
                           (tr (@ (class "tally"))
-                              (th "tally")
+                              (th "Total")
                               ,@(map (lambda (cnt)
                                        (let
                                            ((y (car cnt))
@@ -456,7 +462,7 @@
                                         (value ,v)
                                         (checked ,(string=? current v))
                                         (required #t)))
-                                    (span ,v)))
+                                    (span ,(choice-label v))))
                           '("yes" "maybe" "no")))))
 
     (define (render-public-poll req auth cfg poll public-base secure-cookies?)
@@ -478,7 +484,7 @@
              (closed? (string=? (row-field poll "closed") "yes"))
              (form-block (cond (closed?
                                 `(p (@ (class "hint"))
-                                    "This poll is closed — no further responses can be added."))
+                                    "Diese Umfrage ist beendet — keine weiteren Antworten möglich."))
                                (else `(form
                                        (@
                                         (method "post")
@@ -487,10 +493,10 @@
                                         (class "poll-form"))
                                        (h2
                                         ,(if mine
-                                             "Edit your response"
-                                             "Add your response"))
+                                             "Antwort bearbeiten"
+                                             "Antwort abgeben"))
                                        (label
-                                        "Your name "
+                                        "Name "
                                         (input
                                          (@
                                           (type "text")
@@ -511,7 +517,9 @@
                                         (@ (class "actions"))
                                         (button
                                          (@ (type "submit"))
-                                         ,(if mine "Update" "Submit")))))))
+                                         ,(if mine
+                                              "Aktualisieren"
+                                              "Abstimmen")))))))
              (body `(,(poll-header-sxml poll)
                      ,(poll-matrix-sxml cookie options responses cmap counts)
                      ,form-block)))
@@ -536,7 +544,7 @@
              (td (@ (class "closes")) ,(row-field p "closes_at_str"))
              (td (@ (class "poll-status-cell"))
                  (span (@ (class ,(if closed? "badge closed" "badge open")))
-                       ,(if closed? "closed" "open")))
+                       ,(if closed? "beendet" "offen")))
              (td (@ (class "created")) ,(row-field p "created"))
              (td (@ (class "acts"))
                  ,(cond (manual? `(form
@@ -545,21 +553,23 @@
                                        ,(string-append "/polls/" slug
                                                        "/reopen"))
                                       (class "inline"))
-                                   (button (@ (class "linkish")) "reopen")))
+                                   (button (@ (class "linkish"))
+                                           "wieder öffnen")))
                         (else `(form (@
                                       (method "post")
                                       (action
                                        ,(string-append "/polls/" slug
                                                        "/close"))
                                       (class "inline"))
-                                     (button (@ (class "linkish")) "close"))))
+                                     (button (@ (class "linkish"))
+                                             "schliessen"))))
                  " "
                  (form (@ (method "post")
                           (action ,(string-append "/polls/" slug "/delete"))
                           (class "inline")
                           (data-confirm
-                           "Delete this poll and all responses?"))
-                       (button (@ (class "linkish danger")) "delete"))))))
+                           "Diese Umfrage und alle Antworten löschen?"))
+                       (button (@ (class "linkish danger")) "löschen"))))))
 
     (define (render-admin-list req auth cfg)
       (let* ((polls (alist-rows cfg
@@ -568,8 +578,8 @@
                                                "         OR (p.closes_at IS NOT NULL AND p.closes_at < now()) "
                                                "         THEN 'yes' ELSE 'no' END AS closed_eff, "
                                                "       CASE WHEN p.closed THEN 'yes' ELSE 'no' END AS closed_manual, "
-                                               "       COALESCE(to_char(p.closes_at, 'YYYY-MM-DD HH24:MI'), '') AS closes_at_str, "
-                                               "       to_char(p.created_at, 'YYYY-MM-DD HH24:MI') AS created, "
+                                               "       COALESCE(to_char(p.closes_at, 'DD.MM.YYYY HH24:MI'), '') AS closes_at_str, "
+                                               "       to_char(p.created_at, 'DD.MM.YYYY HH24:MI') AS created, "
                                                "       (SELECT count(*) FROM poll_responses pr "
                                                "          WHERE pr.poll_id = p.id)::text AS n_responses, "
                                                "       (SELECT count(*) FROM poll_options po "
@@ -577,25 +587,25 @@
                                                "FROM polls p ORDER BY created_at DESC")))
              (body `((header (@ (class "feeds-head"))
                              (a (@ (class "btn") (href "/polls/new"))
-                                "New poll"))
+                                "Neue Umfrage"))
                      ,(cond ((null? polls)
-                             `(p (@ (class "empty")) "No polls yet."))
+                             `(p (@ (class "empty")) "Noch keine Umfragen."))
                             (else `(table
                                     (@ (class
                                         "feed-table mobile-cards polls-list"))
                                     (thead
-                                     (tr (th "slug")
-                                         (th "title")
-                                         (th "options")
-                                         (th "responses")
-                                         (th "closes")
-                                         (th "status")
-                                         (th "created")
+                                     (tr (th "Kürzel")
+                                         (th "Titel")
+                                         (th "Optionen")
+                                         (th "Antworten")
+                                         (th "endet am")
+                                         (th "Status")
+                                         (th "erstellt")
                                          (th)))
                                     (tbody
                                      ,@(map admin-poll-row-sxml polls))))))))
         (html-response (render-page req auth
-                                    '((title . "Polls")
+                                    '((title . "Umfragen")
                                       (active . polls)
                                       (body-class . "feeds-page"))
                                     (html->string body)))))
@@ -603,27 +613,28 @@
     (define (render-admin-new req auth cfg . opt)
       (let* ((msg (and (pair? opt) (car opt)))
              (body `((header (@ (class "feeds-head"))
-                             (h1 "New poll")
-                             (a (@ (href "/polls")) ,(raw "← back")))
+                             (h1 "Neue Umfrage")
+                             (a (@ (href "/polls")) ,(raw "← zurück")))
                      ,@(if msg `((p (@ (class "error")) ,msg)) '())
                      (form (@ (method "post")
                               (action "/polls")
                               (class "page-edit editor-form"))
-                           (label "Title "
+                           (label "Titel "
                                   (input
                                    (@ (type "text")
                                       (name "title")
                                       (required #t))))
-                           (label "Slug (optional) "
+                           (label "Kürzel (optional) "
                                   (input
                                    (@ (type "text")
                                       (name "slug")
                                       (pattern "[a-z0-9_-]{1,64}")
-                                      (placeholder "auto: word-word-word"))))
-                           (label "Description "
+                                      (placeholder
+                                       "automatisch: wort-wort-wort"))))
+                           (label "Beschreibung "
                                   (textarea
                                    (@ (name "description") (rows "3"))))
-                           (label "Options (one per line)"
+                           (label "Optionen (eine pro Zeile)"
                                   (textarea
                                    (@ (name "options")
                                       (rows "8")
@@ -632,23 +643,23 @@
                                       (data-editor #t)
                                       (placeholder
                                        ,(raw
-                                         "Mon 2pm&#10;Tue 6pm&#10;Wed 9am")))))
+                                         "Mo 14 Uhr&#10;Di 18 Uhr&#10;Mi 9 Uhr")))))
                            ;; Status line and keymap for the options
                            ;; editor (site.js; Emacs/Vim keys).
                            (div (@ (class "editor-status"))
                                 (span (@ (class "mode")
                                          (data-editor-mode #t)))
                                 ,(keymap-select-sxml))
-                           (label "Closes at (optional) "
+                           (label "Endet am (optional) "
                                   (input
                                    (@ (type "datetime-local")
                                       (name "closes_at"))))
                            (div (@ (class "actions"))
-                                (button (@ (type "submit")) "Create")
+                                (button (@ (type "submit")) "Erstellen")
                                 (a (@ (href "/polls") (data-editor-cancel #t))
-                                   "Cancel"))))))
+                                   "Abbrechen"))))))
         (html-response (render-page req auth
-                                    '((title . "New poll")
+                                    '((title . "Neue Umfrage")
                                       (active . polls)
                                       (body-class . "feeds-page editor"))
                                     (html->string body)))))
@@ -702,14 +713,14 @@
                                  (form-ref form "closes_at" ""))))
                           (cond ((string=? title "")
                                  (render-admin-new req auth cfg
-                                                   "Title is required."))
+                                                   "Titel fehlt."))
                                 ((null? options)
                                  (render-admin-new req auth cfg
-                                                   "At least one option is required."))
+                                                   "Mindestens eine Option angeben."))
                                 ((and (not (string=? raw-slug ""))
                                       (not (valid-slug? raw-slug)))
                                  (render-admin-new req auth cfg
-                                                   "Slug must match [a-z0-9_-]{1,64}."))
+                                                   "Kürzel muss [a-z0-9_-]{1,64} entsprechen."))
                                 (else (let
                                           ((slug
                                             (if (string=? raw-slug "")
@@ -722,8 +733,8 @@
                                            req
                                            auth
                                            cfg
-                                           (string-append "Slug '" slug
-                                                          "' is already taken.")))
+                                           (string-append "Kürzel «" slug
+                                                          "» ist bereits vergeben.")))
                                          (else
                                           (create-poll! cfg slug title desc
                                                         options closes-at)
@@ -774,7 +785,7 @@
         (lambda (req params)
           (let* ((slug (params-ref params "slug"))
                  (poll (and slug (valid-slug? slug) (poll-by-slug cfg slug))))
-            (cond ((not poll) (render-error 404 "Poll not found."))
+            (cond ((not poll) (render-error 404 "Umfrage nicht gefunden."))
                   (else (render-public-poll req auth cfg poll ""
                                             secure-cookies?))))))
 
@@ -782,9 +793,9 @@
         (lambda (req params)
           (let* ((slug (params-ref params "slug"))
                  (poll (and slug (valid-slug? slug) (poll-by-slug cfg slug))))
-            (cond ((not poll) (render-error 404 "Poll not found."))
+            (cond ((not poll) (render-error 404 "Umfrage nicht gefunden."))
                   ((string=? (row-field poll "closed") "yes")
-                   (render-error 403 "This poll is closed."))
+                   (render-error 403 "Diese Umfrage ist beendet."))
                   (else (let* ((poll-id
                                 (string->number (row-field poll "id")))
                                (form (http-request-form req))
@@ -810,15 +821,15 @@
                                            (new-owner-cookie)))
                                (set-cookie? (not existing-cookie)))
                           (cond ((string=? name "")
-                                 (render-error 400 "Name is required."))
+                                 (render-error 400 "Name fehlt."))
                                 ((null? radios)
                                  (render-error 400
-                                               "Please answer every option."))
+                                               "Bitte alle Optionen beantworten."))
                                 (else (guard
                                           (e
                                            ((eq? e 'poll-full)
                                             (render-error 403
-                                                          "This poll has reached its maximum number of responses.")))
+                                                          "Diese Umfrage hat die maximale Anzahl Antworten erreicht.")))
                                         (let* ((choices radios))
                                           (upsert-response! cfg poll-id cookie
                                                             name choices)

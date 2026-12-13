@@ -1936,7 +1936,7 @@ ul.grocery-items button.add-btn[disabled] .name { color: var(--fg-muted); }
     table.links-list td.short    { font-size: 0.85rem; }
     table.links-list td.url      { font-size: 0.85rem; color: var(--fg-muted); }
     table.links-list td.note     { font-style: italic; color: var(--fg-muted); }
-    table.links-list td.hits::before    { content: "hits: "; color: var(--fg-muted); }
+    table.links-list td.hits::before    { content: "Aufrufe: "; color: var(--fg-muted); }
     table.links-list td.created { font-size: 0.8rem; color: var(--fg-muted); }
     table.links-list td.hits,
     table.links-list td.created { display: inline-block; width: auto;
@@ -1948,10 +1948,10 @@ ul.grocery-items button.add-btn[disabled] .name { color: var(--fg-muted); }
         font-family: ui-monospace, Menlo, monospace;
     }
     table.polls-list td.title { font-size: 1rem; }
-    table.polls-list td.n-options::before  { content: "options: "; color: var(--fg-muted); }
-    table.polls-list td.n-responses::before { content: "responses: "; color: var(--fg-muted); }
-    table.polls-list td.closes::before  { content: "closes: "; color: var(--fg-muted); }
-    table.polls-list td.created::before { content: "created: "; color: var(--fg-muted); }
+    table.polls-list td.n-options::before  { content: "Optionen: "; color: var(--fg-muted); }
+    table.polls-list td.n-responses::before { content: "Antworten: "; color: var(--fg-muted); }
+    table.polls-list td.closes::before  { content: "endet am: "; color: var(--fg-muted); }
+    table.polls-list td.created::before { content: "erstellt: "; color: var(--fg-muted); }
     table.polls-list td.n-options,
     table.polls-list td.n-responses,
     table.polls-list td.closes,

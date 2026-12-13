@@ -238,6 +238,8 @@
                     (string-append "SELECT d.id::text AS id, d.text AS text, "
                                    "       d.minutes::text AS minutes, "
                                    "       to_char(d.completed, 'YYYY-MM-DD HH24:MI') AS completed, "
+                                   "       to_char(d.completed, 'DD.MM.YYYY HH24:MI') "
+                                   "         AS completed_disp, "
                                    "       COALESCE(string_agg(t.name, ', ' ORDER BY t.name), '') AS topics "
                                    "FROM tracker_done d "
                                    "LEFT JOIN tracker_done_topics dt ON dt.done_id = d.id "
@@ -275,14 +277,14 @@
       ;; An entry with multiple topics contributes to each of its topics.
       (alist-rows cfg
                   (string-append
-                   "SELECT COALESCE(t.name, '(no topic)') AS topic, "
+                   "SELECT COALESCE(t.name, '(kein Thema)') AS topic, "
                    "       SUM(d.minutes)::text AS total_minutes, "
                    "       COUNT(DISTINCT d.id)::text AS entries "
                    "FROM tracker_done d "
                    "LEFT JOIN tracker_done_topics dt ON dt.done_id = d.id "
                    "LEFT JOIN tracker_topics t ON t.id = dt.topic_id "
                    "WHERE " today-clause " "
-                   "GROUP BY COALESCE(t.name, '(no topic)') "
+                   "GROUP BY COALESCE(t.name, '(kein Thema)') "
                    "ORDER BY SUM(d.minutes) DESC NULLS LAST")))
 
     (define (create-entry! cfg text minutes completed-str topic-names)
@@ -359,14 +361,14 @@
       `(form (@ (method "get") (action "/tracker") (class "feed-filters"))
              (input (@ (type "search")
                        (name "q")
-                       (placeholder "search text")
+                       (placeholder "Text suchen")
                        (value ,(or q ""))))
              (input (@ (type "date") (name "from") (value ,(or from-d ""))))
              (input (@ (type "date") (name "to") (value ,(or to-d ""))))
              ;; Topic filter as checkbox pills, folded away until asked for.
              ;; The summary shows how many are active while it's closed.
              (details (@ (class "tracker-topic-filter"))
-                      (summary "Filter by topic"
+                      (summary "Nach Thema filtern"
                                ,(let
                                     ((n
                                       (length
@@ -398,20 +400,20 @@
                                              #t))))
                                         (span ,(row-field t "name")))))
                                   topics)))
-             (button (@ (type "submit")) "Apply")
-             (a (@ (class "admin-link") (href "/tracker/topics")) "topics")))
+             (button (@ (type "submit")) "Anwenden")
+             (a (@ (class "admin-link") (href "/tracker/topics")) "Themen")))
 
     (define (summary-sxml totals per-topic)
       (let* ((total-mins (or (string->number
                               (row-field totals "total_minutes"))
                              0))
              (n-entries (row-field totals "n_entries"))
-             (entry-word (if (equal? n-entries "1") " entry" " entries")))
+             (entry-word (if (equal? n-entries "1") " Eintrag" " Einträge")))
         `(section (@ (class "tracker-summary"))
-                  (h2 "Today "
+                  (h2 "Heute "
                       (span (@ (class "total"))
                             ,(format-minutes total-mins)
-                            " across "
+                            " · "
                             ,n-entries
                             ,entry-word))
                   ,@(if (null? per-topic)
@@ -432,7 +434,7 @@
                                            (span (@ (class "count"))
                                                  ,(row-field s "entries")
                                                  ,(raw "&nbsp;")
-                                                 "entr."))))
+                                                 "Eintr."))))
                                      per-topic)))))))
 
     (define (quick-add-sxml topics prefill)
@@ -446,33 +448,33 @@
                   (class "feed-new tracker-add")
                   (data-tracker-add #t)
                   (data-topic-case "lower"))
-               (h2 "Add")
+               (h2 "Neuer Eintrag")
                (label (@ (class "tracker-what"))
-                      "What "
+                      "Was "
                       (textarea (@ (name "text")
                                    (required #t)
                                    (maxlength "1000")
                                    (rows "3")
                                    (autofocus #t)
                                    (placeholder
-                                    "What did you do? Prefixes: +topic / -topic, !90m or !1:30, 20260616-1000"))
+                                    "Was wurde gemacht? Präfixe: +thema / -thema, !90m oder !1:30, 20260616-1000"))
                                 ,pf-text))
-               (label "Duration "
+               (label "Dauer "
                       (input (@ (type "text")
                                 (name "minutes")
                                 (required #t)
                                 (placeholder "90, 1:30, 45m")
                                 (value ,pf-minutes))))
-               (label "Topics "
+               (label "Themen "
                       (input (@ (type "text")
                                 (name "topics")
-                                (placeholder "comma, separated")
+                                (placeholder "kommagetrennt")
                                 (value ,pf-topics))))
-               (label "When (optional) "
+               (label "Wann (optional) "
                       (input (@ (type "datetime-local")
                                 (name "completed")
                                 (value ,pf-when))))
-               (button (@ (type "submit")) "Log it")
+               (button (@ (type "submit")) "Erfassen")
                ;; Known topics as toggle buttons; site.js wires the clicks.
                (div (@ (class "tracker-topic-buttons")
                        (data-tracker-topics #t))
@@ -495,7 +497,7 @@
             (text (row-field e "text"))
             (tops (row-field e "topics"))
             (mins (or (string->number (row-field e "minutes")) 0))
-            (when-s (row-field e "completed")))
+            (when-s (row-field e "completed_disp")))
         `(tr (td (@ (class "when")) ,when-s)
              (td ,text)
              (td (@ (class "topics")) ,tops)
@@ -504,21 +506,21 @@
                  (form (@ (method "post")
                           (action ,(string-append "/tracker/" id "/edit"))
                           (class "inline"))
-                       (button (@ (class "linkish")) "edit"))
+                       (button (@ (class "linkish")) "bearbeiten"))
                  " "
                  (form (@ (method "post")
                           (action ,(string-append "/tracker/" id "/delete"))
                           (class "inline")
-                          (data-confirm "Delete this entry?"))
-                       (button (@ (class "linkish danger")) "delete"))))))
+                          (data-confirm "Diesen Eintrag löschen?"))
+                       (button (@ (class "linkish danger")) "löschen"))))))
 
     (define (entry-list-sxml entries)
-      (cond ((null? entries) `(p (@ (class "empty")) "Nothing matches."))
+      (cond ((null? entries) `(p (@ (class "empty")) "Keine Treffer."))
             (else `(table (@ (class "tracker-list mobile-cards"))
-                          (thead (tr (th "when")
-                                     (th "what")
-                                     (th "topics")
-                                     (th (@ (class "r")) "duration")
+                          (thead (tr (th "wann")
+                                     (th "was")
+                                     (th "Themen")
+                                     (th (@ (class "r")) "Dauer")
                                      (th)))
                           (tbody ,@(map entry-row-sxml entries))))))
 
@@ -543,10 +545,10 @@
                            (export-query q topics-selected from-d to-d all?)))
              (window-note (cond (apply-window?
                                  `(p (@ (class "tracker-window-note"))
-                                     "Showing last "
+                                     "Angezeigt: letzte "
                                      ,(number->string
                                        default-list-window-days)
-                                     " days. "
+                                     " Tage. "
                                      (a
                                       (@
                                        (href
@@ -554,19 +556,19 @@
                                           "/tracker?"
                                           (export-query q topics-selected
                                                         from-d to-d #t))))
-                                      "Show all")
+                                      "Alle anzeigen")
                                      "."))
                                 (else "")))
              (body `((header (@ (class "feeds-head"))
                              (a (@ (class "admin-link") (href ,export-href))
-                                "export CSV"))
+                                "CSV exportieren"))
                      ,(filters-sxml q topics-selected from-d to-d active)
                      ,(quick-add-sxml active prefill)
                      ,(summary-sxml totals per-topic)
                      ,window-note
                      ,(entry-list-sxml entries))))
         (html-response (render-page req auth
-                                    '((title . "Tracker")
+                                    '((title . "Zeiterfassung")
                                       (active . tracker)
                                       (body-class . "feeds-page"))
                                     (html->string body)))))
@@ -598,41 +600,41 @@
              (archived? (string=? arch "yes")))
         `(tr (@ (class ,(if archived? "disabled" #f)))
              (td ,name)
-             (td ,(if archived? "archived" "active"))
+             (td ,(if archived? "archiviert" "aktiv"))
              (td (@ (class "acts"))
                  (form (@ (method "post")
                           (action ,(string-append "/tracker/topics/" id
                                                   "/archive"))
                           (class "inline"))
                        (button (@ (class "linkish"))
-                               ,(if archived? "unarchive" "archive")))
+                               ,(if archived? "reaktivieren" "archivieren")))
                  " "
                  (form (@ (method "post")
                           (action ,(string-append "/tracker/topics/" id
                                                   "/delete"))
                           (class "inline")
                           (data-confirm
-                           "Delete this topic? Only allowed if no entries reference it."))
-                       (button (@ (class "linkish danger")) "delete"))))))
+                           "Dieses Thema löschen? Nur möglich, wenn kein Eintrag es verwendet."))
+                       (button (@ (class "linkish danger")) "löschen"))))))
 
     (define (render-topics-admin req auth cfg)
       (let* ((topics (list-topics cfg #t))
              (body `((header (@ (class "feeds-head"))
-                             (h1 "Tracker topics")
-                             (a (@ (href "/tracker")) ,(raw "← back")))
+                             (h1 "Themen der Zeiterfassung")
+                             (a (@ (href "/tracker")) ,(raw "← zurück")))
                      (form (@ (method "post")
                               (action "/tracker/topics")
                               (class "skip-new inline"))
                            (input (@ (type "text")
                                      (name "name")
                                      (required #t)
-                                     (placeholder "new topic")))
-                           (button (@ (type "submit")) "Add"))
+                                     (placeholder "neues Thema")))
+                           (button (@ (type "submit")) "Hinzufügen"))
                      (table (@ (class "feed-table"))
-                            (thead (tr (th "name") (th "status") (th)))
+                            (thead (tr (th "Name") (th "Status") (th)))
                             (tbody ,@(map topic-row-sxml topics))))))
         (html-response (render-page req auth
-                                    '((title . "Tracker topics")
+                                    '((title . "Themen der Zeiterfassung")
                                       (active . tracker)
                                       (body-class . "feeds-page"))
                                     (html->string body)))))
@@ -695,10 +697,10 @@
                                (topics-s (form-ref form "topics" ""))
                                (topic-names (split-topics topics-s)))
                           (cond ((string=? text "")
-                                 (render-error 400 "Text is required."))
+                                 (render-error 400 "Text ist erforderlich."))
                                 ((not mins)
                                  (render-error 400
-                                               "Duration is not understood (try 90 or 1:30)."))
+                                               "Dauer nicht verstanden (z. B. 90 oder 1:30)."))
                                 (else (create-entry! cfg text mins when-s
                                                      topic-names)
                                       (make-http-response
@@ -712,7 +714,7 @@
                         (let* ((id (string->number (params-ref params "id")))
                                (row (and id (find-entry-row cfg id))))
                           (cond ((not row)
-                                 (render-error 404 "Entry not found."))
+                                 (render-error 404 "Eintrag nicht gefunden."))
                                 (else (let*
                                           ((text (row-field row "text"))
                                            (minutes
@@ -807,7 +809,7 @@
                                       (string-trim-both
                                        (form-ref form "name" "")))))
                           (cond ((string=? name "")
-                                 (render-error 400 "Name is required."))
+                                 (render-error 400 "Name ist erforderlich."))
                                 (else (create-topic! cfg name)
                                       (make-http-response
                                        302

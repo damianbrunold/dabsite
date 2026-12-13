@@ -438,7 +438,7 @@
                                     (cons (vector-ref lines i) acc))))))
              (err! (lambda (m) (set! errors (cons m errors))))
              (line-no (lambda (i)
-                        (string-append "line " (number->string (+ i 1))))))
+                        (string-append "Zeile " (number->string (+ i 1))))))
         ;; text before the first header
         (let* ((first (if (pair? headers) (car headers) n))
                (pre (body-of 0 first))
@@ -449,20 +449,20 @@
                                     notes
                                     (cons
                                      (string-append
-                                      "lines 1-"
+                                      "Zeilen 1-"
                                       (number->string first)
-                                      " (before the first date) are filed under "
+                                      " (vor dem ersten Datum) stehen unter dem "
                                       (ymd->dotted (iso->ymd preamble-day)))
                                      notes))
                                    (list (cons preamble-day pre)))
                                   (else
                                    (err!
                                     (string-append
-                                     "lines 1-"
+                                     "Zeilen 1-"
                                      (number->string first)
-                                     " come before the first date: give a date"
-                                     " for them or put a date line"
-                                     " above them"))
+                                     " stehen vor dem ersten Datum: einen Tag dafür"
+                                     " angeben oder eine Datumszeile"
+                                     " darüber setzen"))
                                    '()))))
           ;; the dated entries
           (let loop
@@ -479,8 +479,9 @@
                                   (lambda (e) (not (string=? (cdr e) "")))
                                   acc)))
                     (set! notes
-                          (cons "days that occur more than once were joined"
-                                notes)))
+                          (cons
+                           "mehrfach vorkommende Tage wurden zusammengefasst"
+                           notes)))
                   `((entries . ,entries)
                     (errors . ,(reverse errors))
                     (notes . ,(reverse notes))))
@@ -506,14 +507,14 @@
                                 (line-no i)
                                 ": \""
                                 (string-trim-both (vector-ref lines i))
-                                "\" has no year (give a default year)"))
+                                "\" hat kein Jahr (ein Standardjahr angeben)"))
                          (loop (cdr hs) year prev acc))
                         ((not (valid-ymd? y m d))
                          (err! (string-append
                                 (line-no i)
                                 ": \""
                                 (string-trim-both (vector-ref lines i))
-                                "\" is not a valid date"))
+                                "\" ist kein gültiges Datum"))
                          (loop (cdr hs) year prev acc))
                         (else (let ((ymd (list y m d)))
                                 (when
@@ -525,7 +526,7 @@
                                     (string-append (line-no i)
                                                    ": "
                                                    (ymd->dotted ymd)
-                                                   " comes after "
+                                                   " folgt auf "
                                                    (ymd->dotted prev))
                                     notes)))
                                 (loop (cdr hs)
@@ -586,12 +587,43 @@
 
     (define entry-columns
       (string-append "to_char(day, 'YYYY-MM-DD') AS day, "
-                     "to_char(day, 'Dy DD.MM.YYYY') AS label, body, "
-                     "to_char(updated_at, 'YYYY-MM-DD HH24:MI') AS updated "))
+                     "to_char(day, 'ID DD.MM.YYYY') AS label, body, "
+                     "to_char(updated_at, 'DD.MM.YYYY HH24:MI') AS updated "))
 
     (define (query cfg sql . params)
       (with-db cfg
-        (lambda (c) (pg-result->alist-list (apply pg-query c sql params)))))
+        (lambda (c)
+          (map localize-row
+               (pg-result->alist-list (apply pg-query c sql params))))))
+
+    ;; Postgres names weekdays and months in English: queries ask for
+    ;; numbers (label "7 13.12.2026" from 'ID DD.MM.YYYY', mon "12" from
+    ;; 'MM') and get German names here
+    (define weekday-short #("Mo" "Di" "Mi" "Do" "Fr" "Sa" "So"))
+    (define month-short
+      #("Jan." "Feb." "März" "Apr." "Mai" "Juni" "Juli" "Aug." "Sep." "Okt."
+        "Nov." "Dez."))
+
+    (define (localize-row row)
+      (map (lambda (p)
+             (cond ((and (equal? (car p) "label")
+                         (string? (cdr p))
+                         (> (string-length (cdr p)) 2)
+                         (char=? (string-ref (cdr p) 1) #\space)
+                         (char-numeric? (string-ref (cdr p) 0)))
+                    (cons "label"
+                          (string-append
+                           (vector-ref weekday-short
+                                       (-
+                                        (char->integer (string-ref (cdr p) 0))
+                                        (char->integer #\1)))
+                           (substring (cdr p) 1 (string-length (cdr p))))))
+                   ((and (equal? (car p) "mon") (string->number (cdr p)))
+                    (cons "mon"
+                          (vector-ref month-short
+                                      (- (string->number (cdr p)) 1))))
+                   (else p)))
+           row))
 
     (define (db-today cfg)
       (row-field (car (query cfg "SELECT current_date::text AS d")) "d"))
@@ -610,9 +642,9 @@
 
     (define (day-label cfg day)
       (row-field (car (query cfg
-                             "SELECT to_char($1::date, 'Dy DD.MM.YYYY') AS l"
+                             "SELECT to_char($1::date, 'ID DD.MM.YYYY') AS label"
                              day))
-                 "l"))
+                 "label"))
 
     (define (neighbour-days cfg day)
       ;; -> (values previous-day next-day), each an alist row or #f
@@ -658,7 +690,7 @@
       ;; -> rows (ym "YYYY-MM", y, mon "Jan", n), newest first
       (query cfg
              (string-append "SELECT to_char(day, 'YYYY-MM') AS ym, "
-                            "to_char(day, 'YYYY') AS y, to_char(day, 'Mon') AS mon, "
+                            "to_char(day, 'YYYY') AS y, to_char(day, 'MM') AS mon, "
                             "count(*)::text AS n FROM diary_entries "
                             "GROUP BY 1, 2, 3 ORDER BY 1 DESC")))
 
@@ -841,12 +873,13 @@
               (cons `(li (span (@ (class "year")) ,year)
                          ,@(reverse cur)
                          " "
-                         (a (@ (class "export")
+                         (a (@ (class "exportieren")
                                (href ,(string-append "/diary/export?year="
                                                      year))
-                               (title ,(string-append "Download " year
-                                                      " as a text file")))
-                            "export"))
+                               (title ,(string-append
+                                        "Als Textdatei herunterladen: " year
+                                        " als Textdatei")))
+                            "exportieren"))
                     acc)
               acc))
         (cond ((null? ms)
@@ -878,56 +911,56 @@
                   (header (h2 (a (@ (href ,(day-href day)))
                                  ,(row-field row "label")))
                           (a (@ (class "edit") (href ,(day-href day "/edit")))
-                             "edit"))
+                             "bearbeiten"))
                   (pre (@ (class "note-body diary-body"))
                        ,@(highlight (row-field row "body") terms)))))
 
     (define (more-nav-sxml base newer? older-than)
-      ;; "← latest" back to the first page, "older →" to the next one
+      ;; "← neueste" back to the first page, "ältere →" to the next one
       ;; (older-than: the last day shown, or #f when there is no more)
       `(nav (@ (class "diary-more"))
-            ,(if newer? `(a (@ (href ,base)) "← latest") `(span))
+            ,(if newer? `(a (@ (href ,base)) "← neueste") `(span))
             ,(if older-than
                  `(a (@ (href ,(string-append
                                 base
                                 (if (string-index base #\?) "&" "?")
                                 "before="
                                 older-than)))
-                     "older →")
+                     "ältere →")
                  `(span))))
 
     (define (tools-sxml today q months month open?)
       ;; Search, the month overview, jump to a day, import/export:
       ;; folded away unless asked for (or in use).
       `(details (@ (class "diary-tools") (open ,open?))
-                (summary "Search & browse")
+                (summary "Suchen & blättern")
                 (div (@ (class "diary-tools-row"))
                      (form (@ (method "get")
                               (action "/diary")
                               (class "search"))
                            (input (@ (type "search")
                                      (name "q")
-                                     (placeholder "search")
-                                     (aria-label "Search the diary")
+                                     (placeholder "suchen")
+                                     (aria-label "Im Tagebuch suchen")
                                      (value ,(or q ""))))
-                           (button (@ (type "submit")) "Search"))
+                           (button (@ (type "submit")) "Suchen"))
                      (form (@ (method "get")
                               (action "/diary/go")
                               (class "search"))
                            (input (@ (type "date")
                                      (name "day")
-                                     (aria-label "Go to day")
+                                     (aria-label "Zu Tag springen")
                                      (value ,today)))
-                           (button (@ (type "submit")) "Go")))
+                           (button (@ (type "submit")) "Los")))
                 ,@(if (pair? months)
                       `((section (@ (class "diary-browse"))
                                  ,(months-sxml months month)))
                       '())
                 (p (@ (class "diary-io"))
-                   (a (@ (href "/diary/import")) "Import")
+                   (a (@ (href "/diary/import")) "Importieren")
                    " · "
-                   (a (@ (href "/diary/export")) "Export all")
-                   " as a text file")))
+                   (a (@ (href "/diary/export")) "Alles exportieren")
+                   " als Textdatei")))
 
     (define search-page-size 20)
 
@@ -962,11 +995,11 @@
                                (let ((n (count-matches cfg terms)))
                                  `((h2 (@ (class "diary-sub"))
                                        ,(number->string n)
-                                       ,(if (= n 1) " day" " days")
-                                       " matching “"
+                                       ,(if (= n 1) " Tag" " Tage")
+                                       " mit «"
                                        ,q
-                                       "”"
-                                       (a (@ (href "/diary")) "clear"))
+                                       "»"
+                                       (a (@ (href "/diary")) "zurücksetzen"))
                                    ,@(if
                                       (pair? rows)
                                       (map
@@ -976,8 +1009,8 @@
                                       `((p
                                          (@ (class "empty"))
                                          ,(if before
-                                              "No older matches."
-                                              "Nothing found."))))
+                                              "Keine älteren Treffer."
+                                              "Nichts gefunden."))))
                                    ,(more-nav-sxml
                                      (string-append "/diary?q="
                                                     (percent-encode q))
@@ -994,9 +1027,9 @@
                                        ,(if
                                          (equal? (row-field month-row "n")
                                                  "1")
-                                         " day"
-                                         " days"))
-                                      (a (@ (href "/diary")) "latest"))
+                                         " Tag"
+                                         " Tage"))
+                                      (a (@ (href "/diary")) "neueste"))
                                      ,@(map entry-article-sxml
                                             (entries-in-month cfg month))))
                             (else (let-values
@@ -1013,26 +1046,28 @@
                                                         older)))
                                      (before
                                       `((p (@ (class "empty"))
-                                           "No older entries.")))
+                                           "Keine älteren Einträge.")))
                                      (else
                                       `((p
                                          (@ (class "empty"))
-                                         "Nothing written yet. Or "
+                                         "Noch nichts geschrieben. Oder eine Textdatei "
                                          (a (@ (href "/diary/import"))
-                                            "import")
-                                         " a text file."))))))))
+                                            "importieren")
+                                         "."))))))))
              (body `((div (@ (class "diary-write"))
                           (a (@ (class "btn diary-write-btn")
                                 (href "/diary/today")
                                 (autofocus #t))
-                             ,(if todays "Continue today" "Write today"))
+                             ,(if todays
+                                  "Heute weiterschreiben"
+                                  "Heute schreiben"))
                           (span (@ (class "diary-today"))
                                 ,(day-label cfg today)))
                      ,@(if msg `((p (@ (class "hint")) ,msg)) '())
                      ,(tools-sxml today q months month
                                   (or (pair? terms) (and month #t)))
                      ,@results)))
-        (page req auth "Diary" body)))
+        (page req auth "Tagebuch" body)))
 
     (define (day-nav-sxml cfg day)
       (let-values (((prev next) (neighbour-days cfg day)))
@@ -1043,7 +1078,7 @@
                        "← "
                        ,(row-field prev "label"))
                    `(span))
-              (a (@ (href "/diary")) "all days")
+              (a (@ (href "/diary")) "alle Tage")
               ,(if next
                    `(a (@ (href ,(day-href (row-field next "day")))
                           (rel "next"))
@@ -1059,13 +1094,13 @@
                         (h1 ,(if e (row-field e "label") (day-label cfg day)))
                         ,@(if e
                               `((div (@ (class "meta"))
-                                     "updated "
+                                     "geändert "
                                      ,(row-field e "updated")))
                               '())
                         (div (@ (class "actions"))
                              (a (@ (class "btn")
                                    (href ,(day-href day "/edit?from=day")))
-                                ,(if e "Edit" "Write"))
+                                ,(if e "Bearbeiten" "Schreiben"))
                              ,@(if e
                                    `((form
                                       (@
@@ -1073,16 +1108,16 @@
                                        (action ,(day-href day "/delete"))
                                        (class "inline")
                                        (data-confirm
-                                        "Delete this day's entry?"))
+                                        "Den Eintrag dieses Tages löschen?"))
                                       (button (@ (class "linkish danger"))
-                                              "delete")))
+                                              "löschen")))
                                    '())))
                 ,(day-nav-sxml cfg day)
                 ,(if e
                      `(pre (@ (class "note-body diary-body"))
                            ,(row-field e "body"))
                      `(p (@ (class "empty"))
-                         "Nothing written on this day."))))))
+                         "An diesem Tag nichts geschrieben."))))))
 
     (define (back-href day from)
       ;; Where the editor returns to: the day's page when it was opened
@@ -1097,7 +1132,7 @@
                (label (if e (row-field e "label") (day-label cfg day)))
                (back (back-href day from)))
           (page req auth
-                (string-append "Edit " label)
+                (string-append "Bearbeiten: " label)
                 `((form (@ (method "post")
                            (action ,(day-href day "/edit"))
                            (class "note-edit editor-form")
@@ -1109,11 +1144,11 @@
                              (h1 ,label)
                              (span (@ (class "spacer")))
                              ,(keymap-select-sxml)
-                             (button (@ (type "submit")) "Save")
+                             (button (@ (type "submit")) "Speichern")
                              (a (@ (href ,back) (data-editor-cancel #t))
-                                "Cancel"))
+                                "Abbrechen"))
                         (textarea (@ (name "body")
-                                     (aria-label "Entry")
+                                     (aria-label "Eintrag")
                                      (data-editor #t)
                                      ;; a stamped entry is continued at its end
                                      (data-caret-end ,(and stamp? #t))
@@ -1122,60 +1157,58 @@
                         (div (@ (class "editor-status"))
                              (span (@ (class "mode") (data-editor-mode #t)))
                              (span (@ (class "hint"))
-                                   "Saving an empty entry removes"
-                                   " the day."))))
+                                   "Ein leerer Eintrag löscht"
+                                   " den Tag."))))
                 "editor full-editor"))))
 
     ;; ---- import / export ----
 
     (define (render-import-form req auth err)
-      (page req auth "Import diary"
+      (page req auth "Tagebuch importieren"
             `((header (@ (class "feeds-head"))
-                      (h1 "Import")
-                      (a (@ (href "/diary")) "← back"))
+                      (h1 "Importieren")
+                      (a (@ (href "/diary")) "← zurück"))
               ,@(if err `((p (@ (class "error")) ,err)) '())
-              (p "A text file with one entry per day, as "
-                 (a (@ (href "/diary/export")) "export")
-                 " writes it: a date line ("
+              (p "Eine Textdatei mit einem Eintrag pro Tag, im Format des "
+                 (a (@ (href "/diary/export")) "Exports")
+                 ": eine Datumszeile ("
                  (code "01.12.2026")
-                 "), a blank"
-                 " line, the text, a blank line, the next date. Dates may also"
-                 " be written "
+                 "), eine Leerzeile, der Text, eine Leerzeile, das nächste"
+                 " Datum. Daten dürfen auch als "
                  (code "1.12.2026")
                  ", "
                  (code "2026-12-01")
-                 " or without a year ("
+                 " oder ohne Jahr ("
                  (code "1.12.")
-                 "): those take the year"
-                 " of the date before them, or the default year below. Nothing"
-                 " is stored until you have seen the preview.")
+                 ") geschrieben sein: sie übernehmen das Jahr"
+                 " des Datums davor oder das Standardjahr unten. Gespeichert wird"
+                 " erst nach der Vorschau.")
               (form (@ (method "post")
                        (action "/diary/import")
                        (enctype "multipart/form-data")
                        (class "feed-new diary-import"))
-                    (label "Text file (UTF-8) "
+                    (label "Textdatei (UTF-8) "
                            (input (@ (type "file")
                                      (name "file")
                                      (accept ".txt,text/plain")
                                      (required #t))))
-                    (label "Default year (optional) "
+                    (label "Standardjahr (freiwillig) "
                            (input (@ (type "number")
                                      (name "year")
                                      (min "1900")
                                      (max "2999")
-                                     (placeholder
-                                      "for dates without a year"))))
-                    (label "Day for text before the first date (optional) "
+                                     (placeholder "für Daten ohne Jahr"))))
+                    (label "Tag für Text vor dem ersten Datum (freiwillig) "
                            (input (@ (type "date") (name "preamble"))))
                     (label (@ (class "check"))
                            (input (@ (type "checkbox")
                                      (name "unwrap")
                                      (value "1")))
-                           " Join lines wrapped at "
+                           " Bei "
                            ,(number->string fill-column)
-                           " columns (text filled in Emacs), so it wraps"
-                           " to the screen")
-                    (button (@ (type "submit")) "Preview")))))
+                           " Spalten umbrochene Zeilen zusammenfügen (in Emacs gefüllter Text),"
+                           " damit er sich der Bildschirmbreite anpasst")
+                    (button (@ (type "submit")) "Vorschau")))))
 
     (define (render-import-preview req auth cfg filename parsed)
       (let* ((entries (cdr (assq 'entries parsed)))
@@ -1185,19 +1218,19 @@
                            (existing-days cfg (map car entries))
                            '()))
              (dotted (lambda (iso) (ymd->dotted (iso->ymd iso)))))
-        (page req auth "Import diary"
+        (page req auth "Tagebuch importieren"
               `((header (@ (class "feeds-head"))
-                        (h1 "Import preview")
+                        (h1 "Vorschau des Imports")
                         (a (@ (href "/diary/import"))
-                           "← choose another file"))
+                           "← andere Datei wählen"))
                 (p (strong ,filename)
                    ": "
                    ,(number->string (length entries))
-                   ,(if (= (length entries) 1) " day" " days")
+                   ,(if (= (length entries) 1) " Tag" " Tage")
                    ,@(if (pair? entries)
                          `(", "
                            ,(dotted (caar entries))
-                           " to "
+                           " bis "
                            ,(dotted (car
                                      (list-ref entries
                                                (- (length entries) 1))))
@@ -1205,13 +1238,15 @@
                          '(".")))
                 ,@(if (pair? errors)
                       `((p (@ (class "error"))
-                           "The file cannot be imported as it is:")
+                           "Die Datei lässt sich so nicht importieren:")
                         (ul (@ (class "diary-problems"))
                             ,@(map (lambda (m) `(li ,m)) errors))
-                        (p "Fix the file, or give a default year or a day for"
-                           " the leading text, and "
-                           (a (@ (href "/diary/import")) "try again")
-                           "."))
+                        (p
+                         "Die Datei korrigieren oder ein Standardjahr bzw. einen Tag für"
+                         " den Text am Anfang angeben und "
+                         (a (@ (href "/diary/import"))
+                            "es nochmals versuchen")
+                         "."))
                       '())
                 ,@(if (pair? notes)
                       `((ul (@ (class "diary-notes"))
@@ -1221,9 +1256,9 @@
                       `(,@(if (pair? existing)
                               `((p ,(number->string (length existing))
                                    ,(if (= (length existing) 1)
-                                        " day already has"
-                                        " days already have")
-                                   " an entry: "
+                                        " Tag hat schon"
+                                        " Tage haben schon")
+                                   " einen Eintrag: "
                                    ,(string-join
                                      (map
                                       dotted
@@ -1234,10 +1269,10 @@
                                    ,(if
                                      (> (length existing) 12)
                                      (string-append
-                                      " and "
+                                      " und "
                                       (number->string
                                        (- (length existing) 12))
-                                      " more")
+                                      " weitere")
                                      "")))
                               '())
                         (form (@ (method "post")
@@ -1250,27 +1285,27 @@
                               ,@(if (pair? existing)
                                     `((fieldset
                                        (legend
-                                        "Days that already have an entry")
+                                        "Tage, die schon einen Eintrag haben")
                                        (label
                                         (input
                                          (@ (type "radio")
                                             (name "mode")
                                             (value "skip")
                                             (checked #t)))
-                                        " keep them, skip the imported text")
+                                        " behalten, den importierten Text überspringen")
                                        (label
                                         (input
                                          (@ (type "radio")
                                             (name "mode")
                                             (value "append")))
-                                        " add the imported text after theirs")
+                                        " den importierten Text anhängen")
                                        (label
                                         (input
                                          (@ (type "radio")
                                             (name "mode")
                                             (value "replace")))
-                                        " replace them with the"
-                                        " imported text")))
+                                        " durch den"
+                                        " importierten Text ersetzen")))
                                     `((input
                                        (@ (type "hidden")
                                           (name "mode")
@@ -1278,12 +1313,12 @@
                               (div (@ (class "actions"))
                                    (button
                                     (@ (type "submit"))
-                                    "Import "
+                                    "Importieren: "
                                     ,(number->string (length entries))
                                     ,(if (= (length entries) 1)
-                                         " day"
-                                         " days"))
-                                   (a (@ (href "/diary")) "Cancel"))))
+                                         " Tag"
+                                         " Tage"))
+                                   (a (@ (href "/diary")) "Abbrechen"))))
                       '())))))
 
     (define (list-head l k)
@@ -1308,10 +1343,11 @@
                         (http-request-header req "Content-Type")))
              (bv (or (http-request-body-bytes req) (bytevector))))
         (cond ((not boundary)
-               (render-import-form req auth "Expected a file upload."))
+               (render-import-form req auth
+                                   "Es wurde keine Datei hochgeladen."))
               ((> (bytevector-length bv) max-import-bytes)
                (render-import-form req auth
-                                   "The file is too large (limit 4 MB)."))
+                                   "Die Datei ist zu gross (höchstens 4 MB)."))
               (else (let* ((parts (parse-multipart-bytes bv boundary))
                            (file (find-part parts "file"))
                            (text (and file (part-string file)))
@@ -1323,16 +1359,17 @@
                            (preamble (field "preamble"))
                            (unwrap? (equal? (field "unwrap") "1")))
                       (cond ((not file)
-                             (render-import-form req auth "No file chosen."))
+                             (render-import-form req auth
+                                                 "Keine Datei gewählt."))
                             ((not text)
                              (render-import-form req auth
-                                                 "The file is not UTF-8 text."))
+                                                 "Die Datei ist kein UTF-8-Text."))
                             (else (render-import-preview
                                    req
                                    auth
                                    cfg
                                    (let ((n (part-ref file 'filename)))
-                                     (if (non-empty-string? n) n "the file"))
+                                     (if (non-empty-string? n) n "die Datei"))
                                    (let
                                        ((parsed
                                          (parse-diary-text
@@ -1354,7 +1391,7 @@
                        mode
                        "skip")))
         (if (pair? (cdr (assq 'errors parsed)))
-            (render-import-form req auth "The import text was not valid.")
+            (render-import-form req auth "Der Importtext war ungültig.")
             (let* ((counts (import-entries! cfg
                                             (cdr (assq 'entries parsed))
                                             mode))
@@ -1367,15 +1404,14 @@
                                '()))))
               (render-index req auth cfg #f #f #f
                             (string-append
-                             "Imported: "
+                             "Importiert: "
                              (let
-                                 ((ps (append (part 'added "new")
-                                              (part 'appended "appended")
-                                              (part 'replaced "replaced")
-                                              (part 'skipped "skipped"))))
-                               (if (null? ps)
-                                   "nothing"
-                                   (string-join ps ", ")))
+                                 ((ps (append
+                                       (part 'added "neu")
+                                       (part 'appended "angehängt")
+                                       (part 'replaced "ersetzt")
+                                       (part 'skipped "übersprungen"))))
+                               (if (null? ps) "nichts" (string-join ps ", ")))
                              "."))))))
 
     (define (handle-export cfg year)
@@ -1408,7 +1444,7 @@
       (let ((day (params-ref params "day")))
         (if (valid-iso-date? day)
             (proc day)
-            (render-error 404 "No such day."))))
+            (render-error 404 "Diesen Tag gibt es nicht."))))
 
     (define (install-diary-routes! router cfg auth)
       (define (authed handler) (require-auth auth handler))

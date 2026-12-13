@@ -25,7 +25,7 @@
     ;; Site-wide default for <html lang="…">. server.scm sets this from
     ;; config at startup, before any request is served, so the set! is
     ;; race-free. Pages can override per-render via the 'lang opt.
-    (define %site-lang "en")
+    (define %site-lang "de")
     (define (site-lang) %site-lang)
     (define (set-site-lang! lang) (set! %site-lang lang))
 
@@ -92,17 +92,17 @@
     (define (login-page-html error?)
       (html->string (html5 `(@ (lang ,(site-lang)))
                            `(head (meta (@ (charset "utf-8")))
-                                  (title "Login")
+                                  (title "Anmelden")
                                   (link
                                    (@ (rel "stylesheet")
                                       (href ,(static-url "site.css")))))
                            `(body (main
                                    (@ (class "login"))
-                                   (h1 "Login")
+                                   (h1 "Anmelden")
                                    ,@(if
                                       error?
                                       `((p (@ (class "error"))
-                                           "Wrong passphrase."))
+                                           "Falsche Passphrase."))
                                       '())
                                    (form
                                     (@ (method "post") (action "/login"))
@@ -115,7 +115,7 @@
                                          (autofocus #t)
                                          (required #t))))
                                     (button (@ (type "submit"))
-                                            "Sign in")))))))
+                                            "Anmelden")))))))
 
     (define (html-ok body)
       (make-http-response 200

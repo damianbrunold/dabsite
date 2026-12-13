@@ -34,7 +34,7 @@
       (with-db cfg
         (lambda (c)
           (pg-result->alist-list (pg-query c
-                                           "SELECT slug, title, to_char(updated_at, 'YYYY-MM-DD HH24:MI') AS updated FROM pages ORDER BY slug")))))
+                                           "SELECT slug, title, to_char(updated_at, 'DD.MM.YYYY HH24:MI') AS updated FROM pages ORDER BY slug")))))
 
     (define (valid-slug? s)
       ;; Lowercase letters, digits, hyphen, underscore. 1..40 chars.
@@ -101,7 +101,7 @@
 
     (define (render-page-view req auth cfg slug active)
       (let ((page (page-by-slug cfg slug)))
-        (cond ((not page) (render-error 404 "Page not found."))
+        (cond ((not page) (render-error 404 "Seite nicht gefunden."))
               (else (let* ((title (page-field page "title"))
                            (html (cached-or-render cfg page))
                            (body `(article
@@ -115,7 +115,7 @@
                                           (@
                                            (href
                                             ,(string-append "/edit/" slug)))
-                                          "Edit")))
+                                          "Bearbeiten")))
                                       '()))))
                       (html-response (render-page
                                       req
@@ -148,8 +148,8 @@
                                 (input (@ (type "text")
                                           (name "title")
                                           (value ,title)
-                                          (aria-label "Title")
-                                          (placeholder "Title")
+                                          (aria-label "Titel")
+                                          (placeholder "Titel")
                                           (required #t)))
                                 (select
                                  (@ (name "format") (aria-label "Format"))
@@ -160,15 +160,15 @@
                                  (option
                                   (@ (value "html")
                                      (selected ,(string=? format "html")))
-                                  "HTML fragment"))
+                                  "HTML-Fragment"))
                                 (span (@ (class "spacer")))
                                 ,(keymap-select-sxml)
-                                (button (@ (type "submit")) "Save")
+                                (button (@ (type "submit")) "Speichern")
                                 (a (@ (href ,cancel-href)
                                       (data-editor-cancel #t))
-                                   "Cancel"))
+                                   "Abbrechen"))
                            (textarea (@ (name "source")
-                                        (aria-label "Source")
+                                        (aria-label "Quelltext")
                                         (spellcheck "false")
                                         (data-editor #t)
                                         (autofocus #t)
@@ -179,8 +179,9 @@
                                          (data-editor-mode #t))))))))
         (html-response (render-page req auth
                                     (list
-                                     (cons 'title
-                                           (string-append "Edit " slug))
+                                     (cons
+                                      'title
+                                      (string-append "Bearbeiten: " slug))
                                      (cons
                                       'active
                                       (if (string=? slug "home") 'home #f))
@@ -201,11 +202,11 @@
                       ,slug
                       " "
                       ,(raw "&middot;")
-                      " updated "
+                      " geändert "
                       ,updated))
              " "
              (a (@ (class "linkish") (href ,(string-append "/edit/" slug)))
-                "edit")
+                "bearbeiten")
              ,@(if (string=? slug "home")
                    '()
                    `(" "
@@ -213,9 +214,9 @@
                               (action ,(string-append "/pages/" slug
                                                       "/delete"))
                               (class "inline")
-                              (data-confirm "Delete this page?"))
+                              (data-confirm "Diese Seite löschen?"))
                            (button (@ (class "linkish danger"))
-                                   "delete")))))))
+                                   "löschen")))))))
 
     (define (render-index req auth cfg)
       (let* ((rows (list-pages cfg))
@@ -228,14 +229,14 @@
                                      (maxlength "40")
                                      (pattern "[a-z0-9_-]+")
                                      (placeholder
-                                      "new slug (a-z, 0-9, -, _)")))
-                           (button (@ (type "submit")) "Create / open"))
+                                      "neues Kürzel (a-z, 0-9, -, _)")))
+                           (button (@ (type "submit")) "Erstellen / öffnen"))
                      ,(cond ((null? rows)
-                             `(p (@ (class "empty")) "No pages yet."))
+                             `(p (@ (class "empty")) "Noch keine Seiten."))
                             (else `(ul (@ (class "grocery-lists"))
                                        ,@(map page-row-sxml rows)))))))
         (html-response (render-page req auth
-                                    '((title . "Pages") (active . pages))
+                                    '((title . "Seiten") (active . pages))
                                     (html->string body)))))
 
     (define (delete-page! cfg slug)
@@ -250,7 +251,7 @@
              (source (form-ref form "source" "")))
         (if (or (not (non-empty-trimmed? slug))
                 (not (non-empty-trimmed? title)))
-            (render-error 400 "Slug and title are required.")
+            (render-error 400 "Kürzel und Titel sind nötig.")
             (begin
               (save-page! cfg slug title format source)
               (make-http-response 302
@@ -277,7 +278,7 @@
                       (lambda (req params)
                         (let ((slug (params-ref params "slug")))
                           (cond ((not (valid-slug? slug))
-                                 (render-error 400 "Invalid slug."))
+                                 (render-error 400 "Ungültiges Kürzel."))
                                 (else (render-edit-view req auth cfg
                                                         slug)))))))
 
@@ -286,7 +287,7 @@
                       (lambda (req params)
                         (let ((slug (params-ref params "slug")))
                           (cond ((not (valid-slug? slug))
-                                 (render-error 400 "Invalid slug."))
+                                 (render-error 400 "Ungültiges Kürzel."))
                                 (else (handle-edit-save req params cfg
                                                         auth)))))))
 
@@ -304,7 +305,7 @@
                                       (form-ref form "slug" ""))))
                           (cond ((not (valid-slug? slug))
                                  (render-error 400
-                                               "Slug must match [a-z0-9_-]{1,40}."))
+                                               "Das Kürzel darf nur a-z, 0-9, - und _ enthalten (1-40 Zeichen)."))
                                 (else (make-http-response
                                        302
                                        (list
@@ -317,10 +318,10 @@
                       (lambda (req params)
                         (let ((slug (params-ref params "slug")))
                           (cond ((not (valid-slug? slug))
-                                 (render-error 400 "Invalid slug."))
+                                 (render-error 400 "Ungültiges Kürzel."))
                                 ((string=? slug "home")
                                  (render-error 400
-                                               "The home page can't be deleted."))
+                                               "Die Startseite kann nicht gelöscht werden."))
                                 (else (delete-page! cfg slug)
                                       (make-http-response
                                        302
