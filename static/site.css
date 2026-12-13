@@ -236,7 +236,6 @@ form.note-edit textarea {
     font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
     font-size: 0.95rem;
     line-height: 1.45;
-    min-height: 24rem;
 }
 
 /* Full-viewport editors (notes, pages): the page is a column exactly
