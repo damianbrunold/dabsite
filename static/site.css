@@ -2045,10 +2045,17 @@ nav.cal-nav a {
     background: var(--bg-card);
 }
 
-.cal-month-label {
-    font-weight: 600;
-    color: var(--fg-muted);
+h1.cal-title {
+    margin: 0.75rem 0 0.25rem;
+    font-size: 1.5rem;
 }
+h1.cal-title .cal-title-sub {
+    font-size: 1rem;
+    font-weight: 400;
+    color: var(--fg-muted);
+    margin-left: 0.75rem;
+}
+p.cal-week-info { margin: 0 0 0.5rem; color: var(--fg-muted); }
 
 /* Quick-add form */
 form.cal-add {
@@ -2267,6 +2274,117 @@ section.cal-week-day h3 {
     color: var(--fg-muted);
     font-weight: 600;
 }
+
+/* Church year: the day's celebration, the week and psalter */
+.cal-cell-date.red, .cal-wd.red, .cy-num.red { color: var(--danger); }
+section.cal-week-day.today, section.cal-agenda-day:has(h3.today) {
+    border-color: var(--accent);
+}
+td.cal-cell.today { box-shadow: inset 0 0 0 2px var(--accent); }
+div.lit-day { font-size: 0.85rem; font-weight: 400; margin-top: 0.15rem; }
+.lit { color: var(--fg-muted); }
+.lit-H, .lit-F, .lit-S, .lit-T { color: var(--fg); font-weight: 600; }
+.lit-G { color: var(--fg); }
+.lit-others { color: var(--fg-muted); }
+.lit-others::before { content: " · "; }
+.lit-day .lit-others:first-child::before { content: none; }
+abbr.lit-rank {
+    font-size: 0.7em;
+    font-weight: 400;
+    color: var(--fg-muted);
+    text-decoration: none;
+    margin-left: 0.3em;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    padding: 0 0.25em;
+}
+.cal-lit {
+    font-size: 0.72rem;
+    line-height: 1.2;
+    margin-bottom: 0.15rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+table.cal-month th.cal-kw, table.cal-year th.cal-kw {
+    width: 4.5rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--fg-muted);
+    vertical-align: top;
+    text-align: left;
+    padding: 0.25rem 0.3rem;
+    border: 1px solid var(--border);
+}
+table.cal-month thead th.cal-kw, table.cal-year thead th.cal-kw { border: none; }
+th.cal-kw a { color: inherit; text-decoration: none; }
+th.cal-kw .cal-lw, th.cal-kw .cal-ps {
+    display: block;
+    font-weight: 400;
+    font-size: 0.72rem;
+    margin-top: 0.2rem;
+}
+
+/* Year view: one week per line */
+.cal-year-wrap { overflow-x: auto; margin-top: 0.75rem; }
+table.cal-year {
+    width: 100%;
+    min-width: 52rem;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-size: 0.8rem;
+}
+table.cal-year thead th {
+    text-align: left;
+    color: var(--fg-muted);
+    font-weight: 600;
+    padding: 0.2rem 0.3rem;
+    border-bottom: 1px solid var(--border);
+}
+table.cal-year th.cal-kw { width: 2.5rem; }
+table.cal-year th.cy-info, table.cal-year td.cy-info { width: 26%; }
+td.cy-day {
+    vertical-align: top;
+    border: 1px solid var(--border);
+    padding: 0.15rem 0.25rem;
+    height: 2.4rem;
+    overflow: hidden;
+    background: var(--bg-card);
+}
+td.cy-day.m0 { background: var(--bg); }
+td.cy-day.out { opacity: 0.45; }
+td.cy-day.first { border-left: 2px solid var(--accent); }
+td.cy-day.today { box-shadow: inset 0 0 0 2px var(--accent); }
+a.cy-num { color: var(--fg-muted); text-decoration: none; font-weight: 600; }
+.cy-month { color: var(--accent); }
+.cy-lit, .cy-chip, .cy-more {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    line-height: 1.25;
+}
+.cy-lit { font-size: 0.7rem; }
+.cy-chip {
+    font-size: 0.7rem;
+    border-left: 2px solid var(--accent);
+    padding-left: 0.2rem;
+}
+.cy-more { font-size: 0.7rem; color: var(--fg-muted); }
+td.cy-info {
+    vertical-align: top;
+    border: 1px solid var(--border);
+    padding: 0.15rem 0.35rem;
+    font-size: 0.75rem;
+    color: var(--fg-muted);
+}
+td.cy-info span { display: block; }
+td.cy-info .cy-sunday { color: var(--fg); }
+
+/* Settings */
+form.cal-settings { display: grid; gap: 0.75rem; max-width: 40rem; }
+form.cal-settings label { display: block; }
+form.cal-settings select { margin-left: 0.4rem; max-width: 100%; }
 
 /* Detail page */
 section.cal-detail-meta p { margin: 0.25rem 0; color: var(--fg-muted); }

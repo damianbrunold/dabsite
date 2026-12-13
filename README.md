@@ -27,9 +27,12 @@ state. The features it carries are the ones I use day to day:
   public hosting at `/f/<name>`)
 * a grocery list with multiple shops and per-shop item ordering
   (drag-to-reorder on touch + mouse)
-* a personal calendar (month / week / agenda views, quick-add with
-  natural-language parsing in English and German, minimal recurrence,
-  ICS export)
+* a personal calendar in German (year / month / week / agenda views,
+  quick-add with natural-language parsing in English and German, minimal
+  recurrence, ICS export), optionally with the Roman Catholic church
+  year (Sundays, feasts, liturgical weeks, Psalterwoche) and the saints
+  of the general calendar, the German-speaking region, Switzerland and
+  the diocese of Chur
 
 Everything except a few public surfaces (`/`, `/p/<slug>`, `/login`,
 `/f/<name>`, `/s/<code>`, `/poll/<slug>`, `/healthz`, `/static/*`,

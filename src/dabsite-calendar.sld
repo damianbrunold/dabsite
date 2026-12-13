@@ -10,9 +10,11 @@
           (scm net http request)
           (except (scm net http response) html-response)
           (scm net http route)
+          (scm uri)
           (dabsite auth)
           (dabsite db)
           (dabsite events)
+          (dabsite liturgy)
           (dabsite util)
           (dabsite views))
   (export install-calendar-routes!
@@ -1072,6 +1074,7 @@
                                   (list
                                    (cons 'title title)
                                    (cons 'active 'calendar)
+                                   (cons 'lang "de")
                                    (cons 'body-class
                                          "feeds-page calendar-page"))
                                   (html->string body))))
@@ -1081,46 +1084,284 @@
         (or (and (pair? rs) (parse-iso-date (vector-ref (car rs) 0)))
             '(2026 1 1))))
 
+    ;; ---- German names and date formats ----
+
+    (define month-names
+      #("Januar" "Februar" "März" "April" "Mai" "Juni" "Juli" "August"
+        "September" "Oktober" "November" "Dezember"))
+
+    (define month-short
+      #("Jan." "Feb." "März" "Apr." "Mai" "Juni" "Juli" "Aug." "Sep." "Okt."
+        "Nov." "Dez."))
+
+    (define weekday-short #("Mo" "Di" "Mi" "Do" "Fr" "Sa" "So"))
+
+    (define weekday-long
+      #("Montag" "Dienstag" "Mittwoch" "Donnerstag" "Freitag" "Samstag"
+        "Sonntag"))
+
+    (define (month-name m) (vector-ref month-names (- m 1)))
+
+    (define (weekday-label date)
+      (vector-ref weekday-short (- (weekday-of date) 1)))
+
+    (define (format-dm d)
+      ;; "5.10."
+      (string-append (number->string (caddr d))
+                     "."
+                     (number->string (cadr d))
+                     "."))
+
+    (define (format-dmy d)
+      ;; "5.10.2026"
+      (string-append (format-dm d) (number->string (car d))))
+
+    (define (format-long d)
+      ;; "5. Oktober 2026"
+      (string-append (number->string (caddr d))
+                     ". "
+                     (month-name (cadr d))
+                     " "
+                     (number->string (car d))))
+
+    (define (format-range from to)
+      ;; "5.–11. Oktober 2026", "28. September – 4. Oktober 2026", ...
+      (cond ((not (= (car from) (car to)))
+             (string-append (format-long from) " – " (format-long to)))
+            ((not (= (cadr from) (cadr to)))
+             (string-append (number->string (caddr from))
+                            ". "
+                            (month-name (cadr from))
+                            " – "
+                            (format-long to)))
+            (else (string-append (number->string (caddr from))
+                                 ".–"
+                                 (format-long to)))))
+
+    (define (iso-week d)
+      ;; -> (iso-year . week)
+      (let* ((thu (date+days d (- 4 (weekday-of d))))
+             (y (car thu)))
+        (cons y
+              (+ 1
+                 (quotient (- (apply date->jdn thu) (date->jdn y 1 1)) 7)))))
+
+    ;; ---- settings: church year, psalter week, saints ----
+
+    (define settings-defaults
+      '(("church" . "0")
+        ("psalter" . "0")
+        ("saints" . "0")
+        ("epiphany" . "sunday")))
+
+    (define (load-settings cfg)
+      ;; -> alist: church (bool), psalter (bool), saints (0-3),
+      ;; epiphany-sunday (bool: Epiphany on the Sunday between 2. and
+      ;; 8.1. instead of 6.1.)
+      (let* ((stored (map (lambda (r)
+                            (cons (vector-ref r 0) (vector-ref r 1)))
+                          (rows cfg
+                                "SELECT key, value FROM calendar_settings")))
+             (get (lambda (k)
+                    (cdr (or (assoc k stored) (assoc k settings-defaults))))))
+        `((church . ,(string=? (get "church") "1"))
+          (psalter . ,(string=? (get "psalter") "1"))
+          (epiphany-sunday . ,(string=? (get "epiphany") "sunday"))
+          (saints .
+                  ,(let ((n (string->number (get "saints"))))
+                     (if (and n (<= 0 n 3)) n 0))))))
+
+    (define (save-settings! cfg church psalter saints epiphany-sunday)
+      (with-db cfg
+        (lambda (c)
+          (for-each (lambda (kv)
+                      (pg-exec c
+                               (string-append
+                                "INSERT INTO calendar_settings (key, value) "
+                                "VALUES ($1, $2) ON CONFLICT (key) "
+                                "DO UPDATE SET value = EXCLUDED.value")
+                               (car kv)
+                               (cdr kv)))
+                    (list (cons "church" (if church "1" "0"))
+                          (cons "psalter" (if psalter "1" "0"))
+                          (cons "saints" (number->string saints))
+                          (cons "epiphany"
+                                (if epiphany-sunday "sunday" "6")))))))
+
+    (define (setting s k) (cdr (assq k s)))
+
+    (define (lit-day d s)
+      ;; the church-year information of day d, or #f when none is shown
+      (and (or (setting s 'church) (> (setting s 'saints) 0))
+           (liturgical-day d
+                           (setting s 'saints)
+                           (setting s 'epiphany-sunday))))
+
+    (define (lit-title li s)
+      ;; the day's title to show: with the church year off only saints
+      (and li
+           (cdr (assq 'title li))
+           (or (setting s 'church) (eq? (cdr (assq 'source li)) 'sanctorale))
+           (cdr (assq 'title li))))
+
+    (define rank-names
+      '((H . "Hochfest")
+        (F . "Fest")
+        (G . "Gedenktag")
+        (g . "nichtgebotener Gedenktag")
+        (S . "Sonntag")))
+
+    (define (rank-badge rank)
+      (let ((p (assq rank rank-names)))
+        (if (and p (memq rank '(H F G g)))
+            `((abbr (@ (class "lit-rank") (title ,(cdr p)))
+                    ,(symbol->string rank)))
+            '())))
+
+    (define (lit-class li)
+      (string-append "lit lit-" (symbol->string (cdr (assq 'rank li)))))
+
+    (define (lit-line-sxml li s)
+      ;; the day's celebration and the further saints, for day headings
+      (let ((title (lit-title li s))
+            (others (if li (cdr (assq 'others li)) '())))
+        (if (or title (pair? others))
+            `((div (@ (class "lit-day"))
+                   ,@(if title
+                         `((span (@ (class ,(lit-class li)))
+                                 ,title
+                                 ,@(rank-badge (cdr (assq 'rank li)))))
+                         '())
+                   ,@(if (pair? others)
+                         `((span (@ (class "lit-others"))
+                                 ,@(let loop
+                                       ((os others)
+                                        (first? (not title)))
+                                     (if
+                                      (null? os)
+                                      '()
+                                      (append
+                                       (if first? '() '(" · "))
+                                       `((span (@ (class "lit lit-g"))
+                                               ,(caar os)
+                                               ,@(rank-badge (cdar os))))
+                                       (loop (cdr os) #f))))))
+                         '())))
+            '())))
+
+    (define (week-info-parts monday s)
+      ;; for the week from monday: the liturgical week(s) of Monday to
+      ;; Saturday (the Sunday begins the next) and the psalter week,
+      ;; as a list of strings like "27. Woche im Jahreskreis ·
+      ;; Psalterwoche III", "ab Mi: Woche nach Aschermittwoch · ..."
+      (let loop ((i 0) (prev #f) (acc '()))
+        (if (= i 6)
+            (reverse acc)
+            (let* ((d (date+days monday i))
+                   (lw (liturgical-week d (setting s 'epiphany-sunday)))
+                   (text (string-join (append
+                                       (if (setting s 'church)
+                                           (list (cdr (assq 'label lw)))
+                                           '())
+                                       (if
+                                        (setting s 'psalter)
+                                        (list
+                                         (string-append
+                                          "Psalterwoche "
+                                          (cdr (assq 'psalter lw))))
+                                        '()))
+                                      " · ")))
+              (if (or (string=? text "") (equal? text prev))
+                  (loop (+ i 1) prev acc)
+                  (loop (+ i 1)
+                        text
+                        (cons (if (= i 0)
+                                  text
+                                  (string-append "ab "
+                                                 (vector-ref weekday-short i)
+                                                 ": "
+                                                 text))
+                              acc)))))))
+
+    (define (week-short-sxml monday s)
+      ;; for the narrow week column: "28. Wo. i. Jk." / "Ps. IV"
+      (let ((lw (liturgical-week monday (setting s 'epiphany-sunday))))
+        (append (if (setting s 'church)
+                    `((span (@ (class "cal-lw")
+                               (title ,(cdr (assq 'label lw))))
+                            ,(cdr (assq 'short lw))))
+                    '())
+                (if (setting s 'psalter)
+                    `((span (@ (class "cal-ps") (title "Psalterwoche"))
+                            "Ps. "
+                            ,(cdr (assq 'psalter lw))))
+                    '()))))
+
     ;; ---- shared bits ----
+
+    (define view-names
+      '(("year" . "Jahr")
+        ("month" . "Monat")
+        ("week" . "Woche")
+        ("agenda" . "Agenda")))
 
     (define (view-switcher current anchor show-events?)
       `(nav (@ (class "cal-views"))
-            ,(view-link "month" "Month" current anchor show-events?)
-            ,(view-link "week" "Week" current anchor show-events?)
-            ,(view-link "agenda" "Agenda" current anchor show-events?)))
+            ,@(map (lambda (v)
+                     (view-link (car v) (cdr v) current anchor show-events?))
+                   view-names)))
 
     (define (events-qs show-events?) (if show-events? "&events=1" ""))
 
+    (define (view-href view d show-events?)
+      (string-append "/calendar?view=" view "&d="
+                     (format-date d)
+                     (events-qs show-events?)))
+
     (define (view-link key label current anchor show-events?)
-      `(a (@ (href ,(string-append "/calendar?view=" key "&d="
-                                   (format-date anchor)
-                                   (events-qs show-events?)))
+      `(a (@ (href ,(view-href key anchor show-events?))
              (class ,(if (string=? key current) "active" #f)))
           ,label))
 
-    (define (events-toggle-link view anchor show-events?)
-      `(a (@ (class "admin-link")
-             (href ,(string-append "/calendar?view=" view "&d="
-                                   (format-date anchor)
-                                   (if show-events? "" "&events=1"))))
-          ,(if show-events? "hide events" "show events")))
+    (define (cal-header view anchor show-events?)
+      `(header (@ (class "feeds-head"))
+               (a (@ (class "admin-link") (href "/calendar/categories"))
+                  "Kategorien")
+               " "
+               (a (@ (class "admin-link")
+                     (href ,(string-append "/calendar?view=" view "&d="
+                                           (format-date anchor)
+                                           (if show-events? "" "&events=1"))))
+                  ,(if show-events?
+                       "Ereignisse ausblenden"
+                       "Ereignisse einblenden"))
+               " "
+               (a (@ (class "admin-link") (href "/calendar.ics"))
+                  "ICS-Export")
+               " "
+               (a (@ (class "admin-link")
+                     (href ,(string-append
+                             "/calendar/settings?back="
+                             (percent-encode
+                              (view-href view anchor show-events?)))))
+                  "Einstellungen")))
 
-    (define (nav-controls anchor view step-fn show-events?)
-      ;; step-fn: prev/next deltas in days
-      (let ((prev (date+days anchor (- (step-fn))))
-            (next (date+days anchor (step-fn)))
-            (suf (events-qs show-events?)))
+    (define (nav-controls anchor view step show-events?)
+      ;; step: date -> date, n -> the date n steps away
+      (let ((prev (step anchor -1))
+            (next (step anchor 1)))
         `(nav (@ (class "cal-nav"))
-              (a (@ (href ,(string-append "/calendar?view=" view "&d="
-                                          (format-date prev)
-                                          suf)))
-                 ,(raw "← prev"))
-              (a (@ (href ,(string-append "/calendar?view=" view suf)))
-                 "today")
-              (a (@ (href ,(string-append "/calendar?view=" view "&d="
-                                          (format-date next)
-                                          suf)))
-                 ,(raw "next →")))))
+              (a (@ (href ,(view-href view prev show-events?)))
+                 ,(raw "← zurück"))
+              (a (@ (href ,(string-append "/calendar?view=" view
+                                          (events-qs show-events?))))
+                 "heute")
+              (a (@ (href ,(view-href view next show-events?)))
+                 ,(raw "weiter →")))))
+
+    (define (step-days n) (lambda (d k) (date+days d (* n k))))
+    (define (step-months d k) (date+months d k))
+    (define (step-years d k) (date+years d k))
 
     ;; ---- quick-add form ----
 
@@ -1130,16 +1371,16 @@
                   (action "/calendar")
                   (class "feed-new cal-add")
                   (data-cal-add #t))
-               (h2 "Quick add")
+               (h2 "Schnell erfassen")
                (label (@ (class "cal-quick-label"))
-                      "Event"
+                      "Termin"
                       (input (@ (type "text")
                                 (name "text")
                                 (required #t)
                                 (maxlength "500")
                                 (autofocus #t)
                                 (placeholder
-                                 "Dentist tomorrow 14:00 1h #health @Dr. Müller")
+                                 "Zahnarzt morgen 14:00 1h #gesundheit @Dr. Müller")
                                 (value ,pf-text)
                                 (data-cal-input #t))))
                (div (@ (class "cal-preview")
@@ -1148,24 +1389,24 @@
                     "")
                (details (@ (class "cal-fallback"))
                         (summary "Details")
-                        (label "Date "
+                        (label "Datum "
                                (input (@ (type "date") (name "date"))))
-                        (label "Start "
+                        (label "Beginn "
                                (input (@ (type "time") (name "time"))))
-                        (label "End "
+                        (label "Ende "
                                (input (@ (type "time") (name "end_time"))))
-                        (label "Duration "
+                        (label "Dauer "
                                (input (@ (type "text")
                                          (name "duration")
                                          (placeholder "1h, 90m, 1:30h"))))
                         (label (@ (class "cb"))
-                               "All day "
+                               "Ganztägig "
                                (input (@ (type "checkbox")
                                          (name "all_day")
                                          (value "1"))))
-                        (label "Location "
+                        (label "Ort "
                                (input (@ (type "text") (name "location"))))
-                        (label "Category "
+                        (label "Kategorie "
                                (input (@ (type "text")
                                          (name "category")
                                          (list "cal-cats-list"))))
@@ -1175,18 +1416,18 @@
                                        `(option
                                          (@ (value ,(row-field c "name")))))
                                      cats))
-                        (label "Repeats "
+                        (label "Wiederholung "
                                (select (@ (name "rrule"))
-                                       (option (@ (value "")) "(no)")
+                                       (option (@ (value "")) "(keine)")
                                        (option (@ (value "FREQ=DAILY"))
-                                               "daily")
+                                               "täglich")
                                        (option (@ (value "FREQ=WEEKLY"))
-                                               "weekly")
+                                               "wöchentlich")
                                        (option (@ (value "FREQ=MONTHLY"))
-                                               "monthly")
+                                               "monatlich")
                                        (option (@ (value "FREQ=YEARLY"))
-                                               "yearly"))))
-               (button (@ (type "submit")) "Add"))))
+                                               "jährlich"))))
+               (button (@ (type "submit")) "Hinzufügen"))))
 
     ;; ---- agenda view ----
 
@@ -1210,11 +1451,6 @@
                                              out)
                                        out)))))))))
 
-    (define iso-weekday-names #("Mon" "Tue" "Wed" "Thu" "Fri" "Sat" "Sun"))
-
-    (define (weekday-label date)
-      (vector-ref iso-weekday-names (- (weekday-of date) 1)))
-
     (define (occ-href occ)
       (let ((p (assq 'href occ)))
         (cond (p (cdr p))
@@ -1232,7 +1468,7 @@
              (starts-t (cdr (assq 'starts-time occ)))
              (ends-t (cdr (assq 'ends-time occ)))
              (recurring? (cdr (assq 'recurring occ)))
-             (time-str (cond (all-day? "all day")
+             (time-str (cond (all-day? "ganztägig")
                              ((and (not (string=? ends-t ""))
                                    (not (string=? starts-t "")))
                               (string-append starts-t "–" ends-t))
@@ -1263,45 +1499,49 @@
                                     " #"
                                     ,category))))))))
 
-    (define (agenda-day-sxml date occs)
+    (define (day-heading-sxml date s today)
+      ;; "Mo 5.10.2026" with the day's celebration
+      `(h3 (@ (class ,(if (equal? date today)
+                          "cal-agenda-date today"
+                          "cal-agenda-date")))
+           (span (@ (class "cal-wd")) ,(weekday-label date))
+           " "
+           ,(format-dmy date)
+           ,@(lit-line-sxml (lit-day date s) s)))
+
+    (define (agenda-day-sxml date occs s today)
       `(section (@ (class "cal-agenda-day"))
-                (h3 (@ (class "cal-agenda-date"))
-                    (span (@ (class "cal-wd")) ,(weekday-label date))
-                    " "
-                    ,(format-date date))
+                ,(day-heading-sxml date s today)
                 (ul (@ (class "cal-agenda"))
                     ,@(map occurrence-row-sxml occs))))
 
     (define agenda-window-days 30)
 
     (define (render-agenda req auth cfg anchor cats prefill show-events?)
-      (let* ((from anchor)
+      (let* ((s (load-settings cfg))
+             (today (db-today cfg))
+             (from anchor)
              (to (date+days anchor (- agenda-window-days 1)))
              (occs (occurrences-with-events cfg from to show-events?))
              (groups (group-by-date occs))
-             (body `((header (@ (class "feeds-head"))
-                             (a (@ (class "admin-link")
-                                   (href "/calendar/categories"))
-                                "categories")
-                             " "
-                             ,(events-toggle-link "agenda" anchor
-                                                  show-events?)
-                             " "
-                             (a (@ (class "admin-link")
-                                   (href "/calendar.ics"))
-                                "export ICS"))
+             (body `(,(cal-header "agenda" anchor show-events?)
                      ,(view-switcher "agenda" anchor show-events?)
                      ,(nav-controls anchor "agenda"
-                                    (lambda () agenda-window-days)
+                                    (step-days agenda-window-days)
                                     show-events?)
+                     (h1 (@ (class "cal-title")) ,(format-range from to))
                      ,(quick-add-sxml prefill cats)
                      ,(if (null? groups)
-                          `(p (@ (class "empty")) "Nothing in this window.")
+                          `(p (@ (class "empty"))
+                              "Keine Termine in diesem Zeitraum.")
                           `(div (@ (class "cal-agenda-list"))
                                 ,@(map (lambda (g)
-                                         (agenda-day-sxml (car g) (cdr g)))
+                                         (agenda-day-sxml (car g)
+                                                          (cdr g)
+                                                          s
+                                                          today))
                                        groups))))))
-        (page req auth "Calendar" body)))
+        (page req auth "Kalender" body)))
 
     ;; ---- month view ----
 
@@ -1314,41 +1554,57 @@
         (date+days first (- (- wd 1)))))
 
     (define (render-month req auth cfg anchor cats prefill show-events?)
-      (let* ((grid-start (month-grid-start anchor))
-             (grid-end (date+days grid-start (- (* 6 7) 1)))
+      (let* ((s (load-settings cfg))
+             (today (db-today cfg))
+             (grid-start (month-grid-start anchor))
+             (last (list (car anchor)
+                         (cadr anchor)
+                         (last-day-of-month (car anchor) (cadr anchor))))
+             ;; as many weeks as the month touches (4 to 6)
+             (weeks (+ 1
+                       (quotient (- (apply date->jdn last)
+                                    (apply date->jdn grid-start))
+                                 7)))
+             (grid-end (date+days grid-start (- (* weeks 7) 1)))
              (occs (occurrences-with-events cfg grid-start grid-end
                                             show-events?))
              (by-day (group-occs-by-day occs))
-             (cells (build-month-cells grid-start anchor by-day))
-             (month-name (string-append (number->string (car anchor))
-                                        "-"
-                                        (pad2 (cadr anchor))))
-             (body `((header (@ (class "feeds-head"))
-                             (span (@ (class "cal-month-label")) ,month-name)
-                             (a (@ (class "admin-link")
-                                   (href "/calendar/categories"))
-                                "categories")
-                             " "
-                             ,(events-toggle-link "month" anchor show-events?)
-                             " "
-                             (a (@ (class "admin-link")
-                                   (href "/calendar.ics"))
-                                "export ICS"))
+             (cells (build-month-cells grid-start (* weeks 7) anchor by-day))
+             (body `(,(cal-header "month" anchor show-events?)
                      ,(view-switcher "month" anchor show-events?)
-                     ,(nav-controls anchor "month"
-                                    (lambda () 30)
-                                    show-events?)
+                     ,(nav-controls anchor "month" step-months show-events?)
+                     (h1 (@ (class "cal-title"))
+                         ,(month-name (cadr anchor))
+                         " "
+                         ,(number->string (car anchor)))
                      ,(quick-add-sxml prefill cats)
                      (table (@ (class "cal-month"))
-                            (thead (tr ,@(map
-                                          (lambda (w) `(th ,w))
-                                          '("Mon" "Tue" "Wed" "Thu" "Fri"
-                                            "Sat" "Sun"))))
+                            (thead (tr (th (@ (class "cal-kw")) "KW")
+                                       ,@(map (lambda (w) `(th ,w))
+                                              (vector->list weekday-short))))
                             (tbody ,@(map
                                       (lambda (row)
-                                        `(tr ,@(map month-cell-sxml row)))
+                                        (let
+                                            ((monday
+                                              (cdr (assq 'date (car row)))))
+                                          `(tr
+                                            (th
+                                             (@ (class "cal-kw"))
+                                             (a
+                                              (@
+                                               (href
+                                                ,(view-href "week" monday
+                                                            show-events?)))
+                                              ,(number->string
+                                                (cdr (iso-week monday))))
+                                             ,@(week-short-sxml monday s))
+                                            ,@(map
+                                               (lambda (cell)
+                                                 (month-cell-sxml cell s
+                                                                  today))
+                                               row))))
                                       (chunk-of cells 7)))))))
-        (page req auth "Calendar" body)))
+        (page req auth "Kalender" body)))
 
     (define (group-occs-by-day occs)
       ;; alist date -> list of occs
@@ -1362,9 +1618,9 @@
                             (else (loop (cdr in)
                                         (cons (list d occ) acc)))))))))
 
-    (define (build-month-cells grid-start anchor by-day)
+    (define (build-month-cells grid-start n anchor by-day)
       (let loop ((i 0) (acc '()))
-        (cond ((= i 42) (reverse acc))
+        (cond ((= i n) (reverse acc))
               (else (let* ((d (date+days grid-start i))
                            (in-month? (= (cadr d) (cadr anchor)))
                            (entry (assoc d by-day))
@@ -1388,27 +1644,42 @@
 
     (define max-month-chips 3)
 
-    (define (month-cell-sxml cell)
+    (define (red-day? d li)
+      ;; Sundays and Hochfeste get a red day number
+      (or (= (weekday-of d) 7) (and li (eq? (cdr (assq 'rank li)) 'H))))
+
+    (define (month-cell-sxml cell s today)
       (let* ((d (cdr (assq 'date cell)))
              (in-month? (cdr (assq 'in-month cell)))
              (occs (cdr (assq 'occs cell)))
              (n (length occs))
              (visible (take-up-to occs max-month-chips))
              (more (- n max-month-chips))
-             (today? #f))
+             (li (lit-day d s))
+             (title (lit-title li s)))
         `(td (@ (class ,(string-append "cal-cell"
                                        (if in-month? "" " out")
-                                       (if today? " today" "")))
+                                       (if (equal? d today) " today" "")))
                 (data-date ,(format-date d)))
-             (div (@ (class "cal-cell-date")) ,(number->string (caddr d)))
+             (div (@ (class ,(if (red-day? d li)
+                                 "cal-cell-date red"
+                                 "cal-cell-date")))
+                  ,(number->string (caddr d)))
+             ,@(if title
+                   `((div (@ (class ,(string-append "cal-lit "
+                                                    (lit-class li)))
+                             (title ,title))
+                          ,title))
+                   '())
              ,@(map month-chip-sxml visible)
              ,@(if (> more 0)
                    `((div (@ (class "cal-more"))
                           "+"
                           ,(number->string more)
-                          " more"))
+                          " weitere"))
                    '())
              (a (@ (class "cal-add-here")
+                   (title "Termin an diesem Tag erfassen")
                    (href ,(string-append "/calendar?view=agenda&d="
                                          (format-date d)
                                          "&prefill_date="
@@ -1425,6 +1696,7 @@
                            "cal-chip"
                            (string-append "cal-chip " extra)))
                (href ,(occ-href occ))
+               (title ,title)
                (data-border-left ,(if (or (not (string=? extra ""))
                                           (string=? colour ""))
                                       #f
@@ -1440,22 +1712,31 @@
       (let ((wd (weekday-of anchor))) (date+days anchor (- (- wd 1)))))
 
     (define (render-week req auth cfg anchor cats prefill show-events?)
-      (let* ((from (week-grid-start anchor))
+      (let* ((s (load-settings cfg))
+             (today (db-today cfg))
+             (from (week-grid-start anchor))
              (to (date+days from 6))
              (occs (occurrences-with-events cfg from to show-events?))
              (by-day (group-occs-by-day occs))
-             (body `((header (@ (class "feeds-head"))
-                             (a (@ (class "admin-link")
-                                   (href "/calendar/categories"))
-                                "categories")
-                             " "
-                             ,(events-toggle-link "week" anchor show-events?)
-                             " "
-                             (a (@ (class "admin-link")
-                                   (href "/calendar.ics"))
-                                "export ICS"))
+             (info (week-info-parts from s))
+             (body `(,(cal-header "week" anchor show-events?)
                      ,(view-switcher "week" anchor show-events?)
-                     ,(nav-controls anchor "week" (lambda () 7) show-events?)
+                     ,(nav-controls anchor "week" (step-days 7) show-events?)
+                     (h1 (@ (class "cal-title"))
+                         "KW "
+                         ,(number->string (cdr (iso-week from)))
+                         (span (@ (class "cal-title-sub"))
+                               ,(format-range from to)))
+                     ,@(if (pair? info)
+                           `((p (@ (class "cal-week-info"))
+                                ,@(let loop ((ps info) (first? #t))
+                                    (if
+                                     (null? ps)
+                                     '()
+                                     (append (if first? '() '((br)))
+                                             (list (car ps))
+                                             (loop (cdr ps) #f))))))
+                           '())
                      ,(quick-add-sxml prefill cats)
                      (div (@ (class "cal-week"))
                           ,@(map (lambda (i)
@@ -1467,12 +1748,22 @@
                                              (reverse (cdr entry))
                                              '())))
                                      `(section
-                                       (@ (class "cal-week-day"))
+                                       (@
+                                        (class
+                                         ,(if (equal? d today)
+                                              "cal-week-day today"
+                                              "cal-week-day")))
                                        (h3
-                                        (span (@ (class "cal-wd"))
-                                              ,(weekday-label d))
+                                        (span
+                                         (@
+                                          (class
+                                           ,(if (red-day? d (lit-day d s))
+                                                "cal-wd red"
+                                                "cal-wd")))
+                                         ,(vector-ref weekday-long i))
                                         " "
-                                        ,(format-date d))
+                                        ,(format-dm d)
+                                        ,@(lit-line-sxml (lit-day d s) s))
                                        ,(if
                                          (null? occs)
                                          `(p (@ (class "empty")) "—")
@@ -1481,13 +1772,210 @@
                                            ,@(map occurrence-row-sxml
                                                   occs))))))
                                  (iota 7))))))
-        (page req auth "Calendar" body)))
+        (page req auth "Kalender" body)))
+
+    ;; ---- year view: one week per line ----
+
+    (define max-year-chips 2)
+
+    (define (year-cell-sxml d year s today by-day show-events?)
+      (let* ((entry (assoc d by-day))
+             (occs (if entry (reverse (cdr entry)) '()))
+             (li (lit-day d s))
+             (title (lit-title li s))
+             (others (if li (cdr (assq 'others li)) '()))
+             (tip (string-join (append (if title (list title) '())
+                                       (map car others)
+                                       (map (lambda (o) (cdr (assq 'title o)))
+                                            occs))
+                               "\n")))
+        `(td (@ (class ,(string-append "cy-day m"
+                                       (number->string (modulo (cadr d) 2))
+                                       (if (= (car d) year) "" " out")
+                                       (if (equal? d today) " today" "")
+                                       (if (= (caddr d) 1) " first" "")))
+                (title ,(if (string=? tip "") #f tip)))
+             (a (@ (class ,(if (red-day? d li) "cy-num red" "cy-num"))
+                   (href ,(view-href "week" d show-events?)))
+                ,@(if (= (caddr d) 1)
+                      `((span (@ (class "cy-month"))
+                              ,(vector-ref month-short (- (cadr d) 1))
+                              " "))
+                      '())
+                ,(number->string (caddr d)))
+             ,@(if (and title (memq (cdr (assq 'rank li)) '(H F)))
+                   `((span (@ (class ,(string-append "cy-lit "
+                                                     (lit-class li))))
+                           ,title))
+                   '())
+             ,@(map (lambda (o)
+                      `(span (@ (class "cy-chip")
+                                (data-border-left
+                                 ,(let ((c (cdr (assq 'colour o))))
+                                    (if (string=? c "") #f c))))
+                             ,(cdr (assq 'title o))))
+                    (take-up-to occs max-year-chips))
+             ,@(if (> (length occs) max-year-chips)
+                   `((span (@ (class "cy-more"))
+                           "+"
+                           ,(number->string
+                             (- (length occs) max-year-chips))))
+                   '()))))
+
+    (define (render-year req auth cfg anchor cats prefill show-events?)
+      (let* ((s (load-settings cfg))
+             (today (db-today cfg))
+             (year (car anchor))
+             (from (week-grid-start (list year 1 1)))
+             (last-day (list year 12 31))
+             (to (date+days (week-grid-start last-day) 6))
+             (weeks (+ 1
+                       (quotient (- (apply date->jdn to)
+                                    (apply date->jdn from))
+                                 7)))
+             (occs (occurrences-with-events cfg from to show-events?))
+             (by-day (group-occs-by-day occs))
+             (lit-col? (or (setting s 'church) (setting s 'psalter)))
+             (body `(,(cal-header "year" anchor show-events?)
+                     ,(view-switcher "year" anchor show-events?)
+                     ,(nav-controls anchor "year" step-years show-events?)
+                     (h1 (@ (class "cal-title")) ,(number->string year))
+                     (div (@ (class "cal-year-wrap"))
+                          (table (@ (class "cal-year"))
+                                 (thead
+                                  (tr (th (@ (class "cal-kw")) "KW")
+                                      ,@(map (lambda (w) `(th ,w))
+                                             (vector->list weekday-short))
+                                      ,@(if
+                                         lit-col?
+                                         '((th (@ (class "cy-info"))
+                                               "Kirchenjahr"))
+                                         '())))
+                                 (tbody
+                                  ,@(map
+                                     (lambda (k)
+                                       (let*
+                                           ((monday (date+days from (* 7 k)))
+                                            (sunday (date+days monday 6))
+                                            (sun-li (lit-day sunday s))
+                                            (sun-title (lit-title sun-li s)))
+                                         `(tr
+                                           (th
+                                            (@ (class "cal-kw"))
+                                            (a
+                                             (@
+                                              (href
+                                               ,(view-href "week" monday
+                                                           show-events?)))
+                                             ,(number->string
+                                               (cdr (iso-week monday)))))
+                                           ,@(map
+                                              (lambda (i)
+                                                (year-cell-sxml
+                                                 (date+days monday i)
+                                                 year
+                                                 s
+                                                 today
+                                                 by-day
+                                                 show-events?))
+                                              (iota 7))
+                                           ,@(if
+                                              lit-col?
+                                              `((td
+                                                 (@ (class "cy-info"))
+                                                 ,@(let
+                                                       ((parts
+                                                         (week-info-parts
+                                                          monday s)))
+                                                     (if
+                                                      (null? parts)
+                                                      '()
+                                                      `((span
+                                                         (@ (class "cy-week"))
+                                                         ,(string-join parts
+                                                                       "; ")))))
+                                                 ,@(if
+                                                    (and sun-title
+                                                         (setting s 'church))
+                                                    `((span
+                                                       (@
+                                                        (class
+                                                         ,(string-append
+                                                           "cy-sunday "
+                                                           (lit-class
+                                                            sun-li))))
+                                                       "So: "
+                                                       ,sun-title))
+                                                    '())))
+                                              '()))))
+                                     (iota weeks))))))))
+        (page req auth
+              (string-append "Kalender " (number->string year))
+              body)))
+
+    ;; ---- settings ----
+
+    (define (render-settings req auth cfg back)
+      (let* ((s (load-settings cfg))
+             (level (setting s 'saints))
+             (opt (lambda (n label)
+                    `(option (@ (value ,(number->string n))
+                                (selected ,(= n level)))
+                             ,label))))
+        (page req auth "Kalender-Einstellungen"
+              `((header (@ (class "feeds-head"))
+                        (h1 "Einstellungen")
+                        (a (@ (href ,back)) ,(raw "← zurück")))
+                (form (@ (method "post")
+                         (action "/calendar/settings")
+                         (class "cal-settings"))
+                      (input (@ (type "hidden") (name "back") (value ,back)))
+                      (label (@ (class "cb"))
+                             (input (@ (type "checkbox")
+                                       (name "church")
+                                       (value "1")
+                                       (checked ,(setting s 'church))))
+                             " Kirchenjahr anzeigen: Sonntage, Hochfeste und Feste"
+                             " des Herrn, Fastenzeit und Osterzeit, die liturgische"
+                             " Woche")
+                      (label (@ (class "cb"))
+                             (input (@ (type "checkbox")
+                                       (name "psalter")
+                                       (value "1")
+                                       (checked ,(setting s 'psalter))))
+                             " Psalterwoche anzeigen (Stundengebet, I–IV)")
+                      (label "Erscheinung des Herrn "
+                             (select (@ (name "epiphany"))
+                                     (option
+                                      (@
+                                       (value "sunday")
+                                       (selected
+                                        ,(setting s 'epiphany-sunday)))
+                                      "am Sonntag zwischen 2. und 8. Januar"
+                                      " (wo der 6. Januar kein Feiertag ist)")
+                                     (option
+                                      (@
+                                       (value "6")
+                                       (selected
+                                        ,(not (setting s 'epiphany-sunday))))
+                                      "am 6. Januar")))
+                      (label "Heiligenkalender "
+                             (select (@ (name "saints"))
+                                     ,(opt 0 "keiner")
+                                     ,(opt 1 "Römischer Generalkalender")
+                                     ,(opt 2
+                                           "… und Regionalkalender für das deutsche Sprachgebiet")
+                                     ,(opt 3
+                                           "… und Eigenkalender der Schweiz und des Bistums Chur")))
+                      (div (@ (class "actions"))
+                           (button (@ (type "submit")) "Speichern")
+                           (a (@ (href ,back)) "Abbrechen")))))))
 
     ;; ---- detail / edit ----
 
     (define (render-detail req auth cfg id cats)
       (let ((row (find-event cfg id)))
-        (cond ((not row) (render-error 404 "Event not found."))
+        (cond ((not row) (render-error 404 "Termin nicht gefunden."))
               (else (let* ((id (number->string id))
                            (title (row-field row "title"))
                            (notes (row-field row "notes"))
@@ -1505,14 +1993,14 @@
                                     " "
                                     (a (@ (class "admin-link")
                                           (href "/calendar"))
-                                       ,(raw "← back")))
+                                       ,(raw "← zurück")))
                                    (section
                                     (@ (class "cal-detail-meta"))
-                                    (p "When: "
+                                    (p "Wann: "
                                        ,(if
                                          all-day?
                                          (string-append
-                                          "all day, "
+                                          "ganztägig, "
                                           (substring starts-iso 0 10))
                                          (if
                                           (string=? ends-iso "")
@@ -1521,18 +2009,18 @@
                                                          ends-iso))))
                                     ,@(if (string=? location "")
                                           '()
-                                          `((p "Where: " ,location)))
+                                          `((p "Ort: " ,location)))
                                     ,@(if (string=? category "")
                                           '()
-                                          `((p "Category: " ,category)))
+                                          `((p "Kategorie: " ,category)))
                                     ,@(if recurring?
-                                          `((p "Repeats: " ,rrule))
+                                          `((p "Wiederholung: " ,rrule))
                                           '())
                                     ,@(if
                                        (string=? notes "")
                                        '()
                                        `((p (@ (class "cal-notes")) ,notes))))
-                                   (h2 "Edit")
+                                   (h2 "Bearbeiten")
                                    (form
                                     (@ (method "post")
                                        (action
@@ -1540,7 +2028,7 @@
                                                         "/edit"))
                                        (class "feed-new cal-edit"))
                                     (label
-                                     "Title "
+                                     "Titel "
                                      (input
                                       (@ (type "text")
                                          (name "title")
@@ -1548,38 +2036,38 @@
                                          (maxlength "500")
                                          (value ,title))))
                                     (label
-                                     "Notes "
+                                     "Notizen "
                                      (textarea (@ (name "notes") (rows "3"))
                                                ,notes))
                                     (label
-                                     "Starts "
+                                     "Beginn "
                                      (input
                                       (@ (type "datetime-local")
                                          (name "starts_at")
                                          (required #t)
                                          (value ,starts-iso))))
                                     (label
-                                     "Ends "
+                                     "Ende "
                                      (input
                                       (@ (type "datetime-local")
                                          (name "ends_at")
                                          (value ,ends-iso))))
                                     (label
                                      (@ (class "cb"))
-                                     "All day "
+                                     "Ganztägig "
                                      (input
                                       (@ (type "checkbox")
                                          (name "all_day")
                                          (value "1")
                                          (checked ,(and all-day? #t)))))
                                     (label
-                                     "Location "
+                                     "Ort "
                                      (input
                                       (@ (type "text")
                                          (name "location")
                                          (value ,location))))
                                     (label
-                                     "Category "
+                                     "Kategorie "
                                      (input
                                       (@ (type "text")
                                          (name "category")
@@ -1594,18 +2082,17 @@
                                              (value ,(row-field c "name")))))
                                         cats))
                                     (label
-                                     "Repeats (RRULE) "
+                                     "Wiederholung (RRULE) "
                                      (input
                                       (@ (type "text")
                                          (name "rrule")
                                          (placeholder "FREQ=WEEKLY;BYDAY=MO")
                                          (value ,rrule))))
-                                    (button (@ (type "submit")) "Save"))
-                                   (h2 "Delete")
+                                    (button (@ (type "submit")) "Speichern"))
+                                   (h2 "Löschen")
                                    ,@(if
                                       recurring?
-                                      `((p
-                                         "This is a recurring event. Choose scope:")
+                                      `((p "Dies ist eine Terminserie:")
                                         (form
                                          (@
                                           (method "post")
@@ -1614,13 +2101,13 @@
                                                            "/delete"))
                                           (class "inline")
                                           (data-confirm
-                                           "Delete this entire series?"))
+                                           "Die ganze Serie löschen?"))
                                          (input
                                           (@ (type "hidden")
                                              (name "scope")
                                              (value "all")))
                                          (button (@ (class "linkish danger"))
-                                                 "all")))
+                                                 "ganze Serie löschen")))
                                       `((form
                                          (@
                                           (method "post")
@@ -1628,13 +2115,15 @@
                                            ,(string-append "/calendar/" id
                                                            "/delete"))
                                           (class "inline")
-                                          (data-confirm "Delete this event?"))
+                                          (data-confirm
+                                           "Diesen Termin löschen?"))
                                          (button (@ (class "linkish danger"))
-                                                 "delete"))))
+                                                 "löschen"))))
                                    ;; Per-occurrence skip is only meaningful for series.
                                    ,@(if
                                       recurring?
-                                      `((h2 "Skip a single occurrence")
+                                      `((h2
+                                         "Einen einzelnen Termin auslassen")
                                         (form
                                          (@
                                           (method "post")
@@ -1646,8 +2135,9 @@
                                           (@ (type "date")
                                              (name "date")
                                              (required #t)))
-                                         (button (@ (type "submit")) "Skip"))
-                                        (h2 "End series before")
+                                         (button (@ (type "submit"))
+                                                 "Auslassen"))
+                                        (h2 "Serie beenden vor")
                                         (form
                                          (@
                                           (method "post")
@@ -1660,7 +2150,7 @@
                                              (name "date")
                                              (required #t)))
                                          (button (@ (type "submit"))
-                                                 "End before")))
+                                                 "Beenden")))
                                       '()))))
                       (page req auth title body))))))
 
@@ -1669,23 +2159,23 @@
     (define (render-categories req auth cfg)
       (let* ((cats (list-categories cfg))
              (body `((header (@ (class "feeds-head"))
-                             (h1 "Calendar categories")
-                             (a (@ (href "/calendar")) ,(raw "← back")))
+                             (h1 "Kategorien")
+                             (a (@ (href "/calendar")) ,(raw "← zurück")))
                      (form (@ (method "post")
                               (action "/calendar/categories")
                               (class "skip-new inline"))
                            (input (@ (type "text")
                                      (name "name")
                                      (required #t)
-                                     (placeholder "new category")))
+                                     (placeholder "neue Kategorie")))
                            (input (@ (type "color")
                                      (name "colour")
                                      (value "#888888")))
-                           (button (@ (type "submit")) "Add"))
+                           (button (@ (type "submit")) "Hinzufügen"))
                      ,(if (null? cats)
-                          `(p (@ (class "empty")) "No categories yet.")
+                          `(p (@ (class "empty")) "Noch keine Kategorien.")
                           `(table (@ (class "feed-table"))
-                                  (thead (tr (th "name") (th "colour") (th)))
+                                  (thead (tr (th "Name") (th "Farbe") (th)))
                                   (tbody
                                    ,@(map
                                       (lambda (c)
@@ -1711,7 +2201,7 @@
                                                (@ (type "color")
                                                   (name "colour")
                                                   (value ,colour)))
-                                              (button "Save")))
+                                              (button "Speichern")))
                                             (td
                                              (span
                                               (@ (class "cal-swatch")
@@ -1729,12 +2219,12 @@
                                                   "/delete"))
                                                (class "inline")
                                                (data-confirm
-                                                "Delete this category?"))
+                                                "Diese Kategorie löschen?"))
                                               (button
                                                (@ (class "linkish danger"))
-                                               "delete"))))))
+                                               "löschen"))))))
                                       cats)))))))
-        (page req auth "Calendar categories" body)))
+        (page req auth "Kalender-Kategorien" body)))
 
     ;; ============================================================
     ;; ICS export
@@ -1841,6 +2331,15 @@
     (define (form-or form name default)
       (let ((v (form-ref form name ""))) (if (string=? v "") default v)))
 
+    (define (safe-back s)
+      ;; only paths within the calendar (no open redirects)
+      (if (and (string? s)
+               (>= (string-length s) 9)
+               (string=? (substring s 0 9) "/calendar")
+               (not (string-index s #\newline)))
+          s
+          "/calendar"))
+
     (define (anchor-of-request req cfg)
       (let ((d (param-or req "d" "")))
         (or (parse-iso-date d) (db-today cfg))))
@@ -1860,7 +2359,10 @@
                                 (let ((d (param-or req "prefill_date" "")))
                                   (and (non-empty-string? d)
                                        (list (cons 'text d))))))
-                          (cond ((string=? view "month")
+                          (cond ((string=? view "year")
+                                 (render-year req auth cfg anchor cats prefill
+                                              show-ev?))
+                                ((string=? view "month")
                                  (render-month req auth cfg anchor cats
                                                prefill show-ev?))
                                 ((string=? view "week")
@@ -1879,7 +2381,7 @@
                                (today (db-today cfg)))
                           (cond ((string=? text "")
                                  (render-error 400
-                                               "Please describe the event."))
+                                               "Bitte den Termin beschreiben."))
                                 (else (let*
                                           ((parsed
                                             (parse-quick-add text today))
@@ -1911,10 +2413,10 @@
                                         (cond
                                          ((or (not title) (string=? title ""))
                                           (render-error 400
-                                                        "Title is required."))
+                                                        "Ein Titel ist nötig."))
                                          ((not starts)
                                           (render-error 400
-                                                        "Could not work out a start time."))
+                                                        "Der Beginn liess sich nicht bestimmen."))
                                          (else
                                           (create-event! cfg title "" starts
                                                          ends all-day location
@@ -1927,13 +2429,39 @@
         (require-auth auth
                       (lambda (req params) (render-categories req auth cfg))))
 
+      ;; -- Settings: church year, psalter week, saints (also before
+      ;; /calendar/:id) --
+      (router-add! router "GET" "/calendar/settings"
+        (require-auth auth
+                      (lambda (req params)
+                        (render-settings
+                         req
+                         auth
+                         cfg
+                         (safe-back (param-or req "back" ""))))))
+
+      (router-add! router "POST" "/calendar/settings"
+        (require-auth auth
+                      (lambda (req params)
+                        (let* ((form (http-request-form req))
+                               (n (string->number
+                                   (form-ref form "saints" "0"))))
+                          (save-settings!
+                           cfg
+                           (string=? (form-ref form "church" "") "1")
+                           (string=? (form-ref form "psalter" "") "1")
+                           (if (and n (<= 0 n 3)) n 0)
+                           (not (string=? (form-ref form "epiphany" "sunday")
+                                          "6")))
+                          (redirect (safe-back (form-ref form "back" "")))))))
+
       ;; -- GET /calendar/:id --
       (router-add! router "GET" "/calendar/:id"
         (require-auth auth
                       (lambda (req params)
                         (let ((id (string->number (params-ref params "id"))))
                           (cond ((not id)
-                                 (render-error 404 "Event not found."))
+                                 (render-error 404 "Termin nicht gefunden."))
                                 (else (render-detail
                                        req
                                        auth
@@ -1961,7 +2489,7 @@
                                      (string=? title "")
                                      (string=? starts ""))
                                  (render-error 400
-                                               "Title and start time are required."))
+                                               "Titel und Beginn sind nötig."))
                                 (else (update-event!
                                        cfg
                                        id

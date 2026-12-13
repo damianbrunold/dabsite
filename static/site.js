@@ -740,7 +740,7 @@
             parts.push('<span class="pv-chip">' + fmtDate(r.date) + '</span>');
         }
         if (r.allDay) {
-            parts.push('<span class="pv-chip">all day</span>');
+            parts.push('<span class="pv-chip">ganztägig</span>');
         } else if (r.time) {
             var s = fmtTime(r.time[0], r.time[1]);
             if (r.endTime) s += '–' + fmtTime(r.endTime[0], r.endTime[1]);
@@ -782,7 +782,7 @@
     var fab = document.createElement('button');
     fab.type = 'button';
     fab.className = 'cal-fab';
-    fab.setAttribute('aria-label', 'Add event');
+    fab.setAttribute('aria-label', 'Termin erfassen');
     fab.textContent = '+';
     document.body.appendChild(fab);
 
@@ -812,7 +812,7 @@
 })();
 
 // Keyboard nav on the calendar page: j = prev, k/l = next, t = today,
-// m / w / a = switch view. Ignored when typing in an input.
+// y / m / w / a = switch view. Ignored when typing in an input.
 (function () {
     if (!document.body.classList.contains('calendar-page')) return;
 
@@ -842,6 +842,7 @@
             case 'k':
             case 'l': a = navLink('next');  break;
             case 't': a = navLink('today'); break;
+            case 'y': go('/calendar?view=year');   return;
             case 'm': go('/calendar?view=month');  return;
             case 'w': go('/calendar?view=week');   return;
             case 'a': go('/calendar?view=agenda'); return;
